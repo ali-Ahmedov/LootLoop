@@ -1,0 +1,78 @@
+export interface QuantityRange {
+  min: number;
+  max: number;
+}
+
+export type SelectionConfig =
+  | { mechanic: "weighted_single" }
+  | { mechanic: "independent_rolls" }
+  | { mechanic: "multiple_weighted"; draws: QuantityRange; replacement: boolean };
+
+export interface Outcome {
+  id: string;
+  item_id: string;
+  weight: number;
+  probability?: number;
+  quantity: QuantityRange;
+  enabled: boolean;
+}
+
+export interface Item {
+  id: string;
+  name: string;
+  category_id?: string;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+}
+
+export interface Variable {
+  id: string;
+  name: string;
+  value: { kind: "numeric"; value: number } | { kind: "tag"; value: string };
+}
+
+export interface RewardSource {
+  id: string;
+  name: string;
+  table_id: string;
+}
+
+export interface RewardTable {
+  id: string;
+  name: string;
+  selection: SelectionConfig;
+  outcomes: Outcome[];
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  items: Item[];
+  categories: Category[];
+  variables: Variable[];
+  reward_sources: RewardSource[];
+  reward_tables: RewardTable[];
+}
+
+export function nextId(prefix: string, existing: string[]): string {
+  let n = existing.length + 1;
+  while (existing.includes(`${prefix}-${n}`)) {
+    n += 1;
+  }
+  return `${prefix}-${n}`;
+}
+
+export function emptyProject(): Project {
+  return {
+    id: "project-1",
+    name: "Untitled project",
+    items: [],
+    categories: [],
+    variables: [],
+    reward_sources: [],
+    reward_tables: [],
+  };
+}
