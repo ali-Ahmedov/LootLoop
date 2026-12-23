@@ -415,10 +415,10 @@ mod tests {
                 max: 0.4,
             },
         ];
-        for assertion in variants {
-            let json = serde_json::to_string(&assertion).unwrap();
+        for assertion in &variants {
+            let json = serde_json::to_string(assertion).unwrap();
             let back: Assertion = serde_json::from_str(&json).unwrap();
-            assert_eq!(back, assertion);
+            assert_eq!(&back, assertion);
         }
         let item_json = serde_json::to_string(&variants[0]).unwrap();
         assert!(item_json.contains("\"kind\":\"expected_quantity_range\""));
