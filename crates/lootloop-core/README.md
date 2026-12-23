@@ -14,6 +14,12 @@ Modules:
   repository in the workspace `agents/` folder).
 - `error` — `CoreError` conventions (`Validation` / `Unsupported` /
   `Internal`) mapped to public `ApiError` codes by `lootloop-api`.
+- `rng` — deterministic seeded RNG (SplitMix64): identical seed and
+  config reproduce identical unit streams across runs and platforms.
+- `selection` — executable attempt semantics per mechanic over a
+  `RandomSource`, with pre-validation before any draw is consumed.
+- `validation` — whole-project validation returning structured
+  per-path issues (`validate_project` / `ensure_valid`).
 - `mechanic` — the pluggable distribution seam: `Mechanic` trait,
   declared capabilities (exact probability / expected quantity /
   simulation), and `MechanicRegistry`. Behavior dispatch grows here as
