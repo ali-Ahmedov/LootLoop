@@ -159,6 +159,10 @@ select {
   background: var(--raise);
 }
 
+.notice.error {
+  border-left: 4px solid var(--ink);
+}
+
 .panel {
   border: 1px solid var(--line);
   border-radius: 6px;

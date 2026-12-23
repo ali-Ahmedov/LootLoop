@@ -51,8 +51,8 @@ const SECTIONS: Section[] = [
 
 function App() {
   const [activeId, setActiveId] = useState<SectionId>("projects");
-  const [notice, setNotice] = useState<string | null>(null);
-  const active = SECTIONS.find((s) => s.id === activeId) ?? SECTIONS[0];
+  const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  const active = SECTIONS.find((section) => section.id === activeId)!;
 
   return (
     <div className="app">
@@ -65,7 +65,7 @@ function App() {
           </select>
         </label>
         <span className="spacer" />
-        <span className="version">v0.1.0 in development</span>
+        <span className="version">in development</span>
       </header>
       <div className="body">
         <nav className="sidenav" aria-label="Sections">
@@ -83,8 +83,11 @@ function App() {
         </nav>
         <main className="main">
           {notice !== null && (
-            <div className="notice" role="status">
-              <span>{notice}</span>
+            <div
+              className={notice.kind === "error" ? "notice error" : "notice"}
+              role={notice.kind === "error" ? "alert" : "status"}
+            >
+              <span>{notice.text}</span>
               <button type="button" onClick={() => setNotice(null)}>
                 Dismiss
               </button>
@@ -94,8 +97,17 @@ function App() {
           <section className="panel empty-state">
             <h2>{active.emptyTitle}</h2>
             <p>{active.emptyText}</p>
-            <button type="button" disabled title="Available after a project can be loaded">
-              {active.id === "projects" ? "New project" : "Open project first"}
+            <button
+              type="button"
+              onClick={() =>
+                setNotice(
+                  active.id === "projects"
+                    ? { kind: "info", text: "Project creation is not available yet." }
+                    : { kind: "error", text: "No project is loaded yet." },
+                )
+              }
+            >
+              {active.id === "projects" ? "New project" : "Open a project"}
             </button>
           </section>
         </main>
