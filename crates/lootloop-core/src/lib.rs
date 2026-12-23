@@ -1,3 +1,4 @@
+pub mod assertions;
 pub mod error;
 pub mod exact;
 pub mod mechanic;
@@ -10,6 +11,9 @@ pub mod simulation;
 pub(crate) mod test_support;
 pub mod validation;
 
+pub use assertions::{
+    Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,
+};
 pub use error::{CoreError, Result};
 pub use exact::{
     expected_item_quantity, expected_item_quantity_in_attempts, expected_outcome_quantity,

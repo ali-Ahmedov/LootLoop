@@ -20,6 +20,9 @@ Modules:
   mechanic (no-replacement inclusion via a draw-limited subset DP;
   tables whose DP state budget is exceeded return Unsupported there
   rather than an approximate number).
+- `assertions` — balance assertions (probability/expected-quantity
+  ranges, within-N-attempts, max probability) evaluated exact-first,
+  returning PASS/FAIL/UNSUPPORTED with actual vs expected values.
 - `simulation` — seeded Monte Carlo over attempts: per-outcome and
   per-item frequencies and expected quantities with run metadata
   (seed + iterations). Estimates only, never exact claims.
