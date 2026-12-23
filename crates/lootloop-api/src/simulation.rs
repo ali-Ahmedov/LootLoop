@@ -1,7 +1,12 @@
 use crate::contract::ApiEnvelope;
 use crate::error::ApiError;
+pub use lootloop_core::SimulationResult;
+
 use lootloop_core::model::Project;
-use lootloop_core::{SimulationRequest, SimulationResult, simulate_project};
+use lootloop_core::{
+    CoreError, SimulationRequest, ensure_valid, expected_item_quantity, expected_outcome_quantity,
+    item_probability, outcome_probability, simulate_project,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +27,76 @@ pub fn run_simulation(
     let result =
         simulate_project(project, &request.source_id, &core_request).map_err(ApiError::from)?;
     Ok(ApiEnvelope::new(result))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExactOutcomeSummary {
+    pub outcome_id: String,
+    pub probability: Option<f64>,
+    pub expected_quantity: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExactItemSummary {
+    pub item_id: String,
+    pub probability: Option<f64>,
+    pub expected_quantity: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExactSummary {
+    pub outcomes: Vec<ExactOutcomeSummary>,
+    pub items: Vec<ExactItemSummary>,
+}
+
+fn exact_value(result: Result<f64, CoreError>) -> Result<Option<f64>, ApiError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(CoreError::Unsupported(_)) => Ok(None),
+        Err(error) => Err(ApiError::from(error)),
+    }
+}
+
+pub fn exact_summary(
+    project: &Project,
+    source_id: &str,
+) -> Result<ApiEnvelope<ExactSummary>, ApiError> {
+    ensure_valid(project).map_err(ApiError::from)?;
+    let source = project
+        .reward_sources
+        .iter()
+        .find(|s| s.id == source_id)
+        .ok_or_else(|| ApiError::validation(format!("unknown reward source id: {source_id}")))?;
+    let table = project
+        .reward_tables
+        .iter()
+        .find(|t| t.id == source.table_id)
+        .ok_or_else(|| {
+            ApiError::validation(format!("unknown reward table id: {}", source.table_id))
+        })?;
+    let mut outcomes = Vec::new();
+    for outcome in &table.outcomes {
+        outcomes.push(ExactOutcomeSummary {
+            outcome_id: outcome.id.clone(),
+            probability: exact_value(outcome_probability(table, &outcome.id))?,
+            expected_quantity: exact_value(expected_outcome_quantity(table, &outcome.id))?,
+        });
+    }
+    let mut item_ids: Vec<String> = Vec::new();
+    for outcome in &table.outcomes {
+        if !item_ids.contains(&outcome.item_id) {
+            item_ids.push(outcome.item_id.clone());
+        }
+    }
+    let mut items = Vec::new();
+    for item_id in item_ids {
+        items.push(ExactItemSummary {
+            probability: exact_value(item_probability(table, &item_id))?,
+            expected_quantity: exact_value(expected_item_quantity(table, &item_id))?,
+            item_id,
+        });
+    }
+    Ok(ApiEnvelope::new(ExactSummary { outcomes, items }))
 }
 
 #[cfg(test)]
@@ -72,6 +147,35 @@ mod tests {
         project.reward_tables[0].outcomes[0].item_id = "dangling".to_string();
         let request = req("src", 1, 10);
         let err = run_simulation(&project, &request).unwrap_err();
+        assert_eq!(err.code, ApiErrorCode::Validation);
+    }
+
+    #[test]
+    fn exact_summary_reports_analytical_values() {
+        let project = sample_project();
+        let envelope = exact_summary(&project, "src").unwrap();
+        assert_eq!(envelope.schema_version, crate::CURRENT_SCHEMA_VERSION);
+        let a = envelope
+            .data
+            .outcomes
+            .iter()
+            .find(|o| o.outcome_id == "a")
+            .unwrap();
+        assert_eq!(a.probability, Some(0.25));
+        assert_eq!(a.expected_quantity, Some(0.25));
+        let item_a = envelope
+            .data
+            .items
+            .iter()
+            .find(|i| i.item_id == "item-a")
+            .unwrap();
+        assert_eq!(item_a.probability, Some(0.25));
+    }
+
+    #[test]
+    fn exact_summary_unknown_source_is_validation_error() {
+        let project = sample_project();
+        let err = exact_summary(&project, "missing").unwrap_err();
         assert_eq!(err.code, ApiErrorCode::Validation);
     }
 

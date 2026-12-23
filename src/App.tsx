@@ -1,6 +1,16 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import "./App.css";
-import { emptyProject, nextId, type Outcome, type Project, type SelectionConfig } from "./model";
+import {
+  emptyProject,
+  nextId,
+  type ApiEnvelope,
+  type ExactSummary,
+  type Outcome,
+  type Project,
+  type SelectionConfig,
+  type SimulationResult,
+} from "./model";
 import { parseProjectJson, projectFormIssues } from "./project";
 
 type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare";
@@ -70,6 +80,12 @@ function App() {
   const [variableValue, setVariableValue] = useState("");
   const [sourceName, setSourceName] = useState("");
   const [sourceTableId, setSourceTableId] = useState("");
+  const [simSourceId, setSimSourceId] = useState("");
+  const [seedText, setSeedText] = useState("42");
+  const [iterationsText, setIterationsText] = useState("1000");
+  const [running, setRunning] = useState(false);
+  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+  const [exactResult, setExactResult] = useState<ExactSummary | null>(null);
   const active = SECTIONS.find((section) => section.id === activeId)!;
   const activeTable = project?.reward_tables.find((t) => t.id === activeTableId) ?? null;
   const formIssues = project === null ? [] : projectFormIssues(project);
@@ -93,6 +109,53 @@ function App() {
       return 0;
     }
     return value;
+  }
+
+  function errorText(error: unknown): string {
+    if (typeof error === "string") return error;
+    if (error !== null && typeof error === "object" && "message" in error) {
+      const message = (error as { message: unknown }).message;
+      if (typeof message === "string") return message;
+    }
+    return "Simulation failed.";
+  }
+
+  async function runSimulation() {
+    if (project === null) return;
+    const source =
+      project.reward_sources.find((s) => s.id === simSourceId) ?? project.reward_sources[0];
+    if (!source) {
+      showError("Add a reward source first.");
+      return;
+    }
+    const seed = Number(seedText);
+    const iterations = Number(iterationsText);
+    if (!Number.isSafeInteger(seed) || seed < 0) {
+      showError("Seed must be a non-negative integer.");
+      return;
+    }
+    if (!Number.isSafeInteger(iterations) || iterations < 1) {
+      showError("Iterations must be at least 1.");
+      return;
+    }
+    setRunning(true);
+    try {
+      const exact = await invoke<ApiEnvelope<ExactSummary>>("exact_summary_command", {
+        project,
+        sourceId: source.id,
+      });
+      setExactResult(exact.data);
+      const envelope = await invoke<ApiEnvelope<SimulationResult>>("run_simulation_command", {
+        project,
+        request: { source_id: source.id, seed, iterations },
+      });
+      setSimResult(envelope.data);
+      showInfo(`Simulation complete: ${iterations} attempts (estimates).`);
+    } catch (error) {
+      showError(errorText(error));
+    } finally {
+      setRunning(false);
+    }
   }
 
   function resetDrafts() {
@@ -338,6 +401,102 @@ function App() {
             <li key={text}>{text}</li>
           ))}
         </ul>
+      </div>
+    );
+  }
+
+  function renderSimulate() {
+    if (project === null) return null;
+    const source =
+      project.reward_sources.find((s) => s.id === simSourceId) ?? project.reward_sources[0];
+    const percent = (v: number | null) => (v === null ? "unsupported" : `${(v * 100).toFixed(1)}%`);
+    const quantity = (v: number | null) => (v === null ? "unsupported" : v.toFixed(4));
+    return (
+      <div>
+        {renderFormIssues()}
+        {project.reward_sources.length === 0 ? (
+          <p className="muted">Add a reward source in Projects first.</p>
+        ) : (
+          <div className="editor-form">
+            <label>
+              Reward source
+              <select
+                value={source.id}
+                onChange={(e) => {
+                  setSimSourceId(e.target.value);
+                  setSimResult(null);
+                  setExactResult(null);
+                }}
+              >
+                {project.reward_sources.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Seed
+              <input value={seedText} onChange={(e) => setSeedText(e.target.value)} />
+            </label>
+            <label>
+              Iterations
+              <input value={iterationsText} onChange={(e) => setIterationsText(e.target.value)} />
+            </label>
+            <button type="button" disabled={running} onClick={() => void runSimulation()}>
+              {running ? "Running…" : "Run simulation"}
+            </button>
+          </div>
+        )}
+        {simResult !== null && (
+          <div>
+            <h2>Simulation estimates</h2>
+            <p className="muted">
+              Seed {simResult.seed} · {simResult.iterations} iterations · {simResult.total_grants}{" "}
+              grants. Frequencies are estimates, not exact probabilities.
+            </p>
+            <h3>Outcomes</h3>
+            <ul className="list">
+              {simResult.outcomes.map((o) => (
+                <li key={o.outcome_id}>
+                  {o.outcome_id} ({o.item_id}) — {percent(o.observed_probability)}, expected{" "}
+                  {o.observed_expected_quantity.toFixed(4)} per attempt
+                </li>
+              ))}
+            </ul>
+            <h3>Items</h3>
+            <ul className="list">
+              {simResult.items.map((i) => (
+                <li key={i.item_id}>
+                  {i.item_id} — {percent(i.observed_probability)}, expected{" "}
+                  {i.observed_expected_quantity.toFixed(4)} per attempt
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {exactResult !== null && (
+          <div>
+            <h2>Exact probabilities</h2>
+            <p className="muted">Analytical values, shown separately from estimates.</p>
+            <ul className="list">
+              {exactResult.outcomes.map((o) => (
+                <li key={o.outcome_id}>
+                  {o.outcome_id} — {percent(o.probability)}, expected{" "}
+                  {quantity(o.expected_quantity)} per attempt
+                </li>
+              ))}
+            </ul>
+            <ul className="list">
+              {exactResult.items.map((i) => (
+                <li key={i.item_id}>
+                  {i.item_id} — {percent(i.probability)}, expected {quantity(i.expected_quantity)}{" "}
+                  per attempt
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     );
   }
@@ -855,7 +1014,9 @@ function App() {
   }
 
   const showEmptyState = project === null;
-  const showEditor = project !== null && (activeId === "projects" || activeId === "tables");
+  const showEditor =
+    project !== null &&
+    (activeId === "projects" || activeId === "tables" || activeId === "simulate");
 
   return (
     <div className="app">
@@ -903,6 +1064,7 @@ function App() {
           <h1>{active.heading}</h1>
           {showEditor && activeId === "projects" && renderProjects()}
           {showEditor && activeId === "tables" && renderTables()}
+          {showEditor && activeId === "simulate" && renderSimulate()}
           {showEmptyState && (
             <section className="panel empty-state">
               <h2>{active.emptyTitle}</h2>

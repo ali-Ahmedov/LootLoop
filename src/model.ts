@@ -57,6 +57,53 @@ export interface Project {
   reward_tables: RewardTable[];
 }
 
+export interface ApiEnvelope<T> {
+  schema_version: number;
+  data: T;
+}
+
+export interface OutcomeStats {
+  outcome_id: string;
+  item_id: string;
+  attempts_with_grant: number;
+  total_quantity: number;
+  observed_probability: number;
+  observed_expected_quantity: number;
+}
+
+export interface ItemStats {
+  item_id: string;
+  attempts_with_grant: number;
+  total_quantity: number;
+  observed_probability: number;
+  observed_expected_quantity: number;
+}
+
+export interface SimulationResult {
+  seed: number;
+  iterations: number;
+  total_grants: number;
+  outcomes: OutcomeStats[];
+  items: ItemStats[];
+}
+
+export interface ExactOutcomeSummary {
+  outcome_id: string;
+  probability: number | null;
+  expected_quantity: number | null;
+}
+
+export interface ExactItemSummary {
+  item_id: string;
+  probability: number | null;
+  expected_quantity: number | null;
+}
+
+export interface ExactSummary {
+  outcomes: ExactOutcomeSummary[];
+  items: ExactItemSummary[];
+}
+
 export function nextId(prefix: string, existing: string[]): string {
   let n = existing.length + 1;
   while (existing.includes(`${prefix}-${n}`)) {
