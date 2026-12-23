@@ -4,6 +4,7 @@ pub mod mechanic;
 pub mod model;
 pub mod rng;
 pub mod selection;
+pub mod simulation;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -18,4 +19,5 @@ pub use exact::{
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use rng::SeededRng;
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
+pub use simulation::{ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate};
 pub use validation::{ValidationIssue, ensure_valid, validate_project};

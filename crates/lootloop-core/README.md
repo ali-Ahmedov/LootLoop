@@ -20,6 +20,9 @@ Modules:
   mechanic (no-replacement inclusion via a draw-limited subset DP;
   tables whose DP state budget is exceeded return Unsupported there
   rather than an approximate number).
+- `simulation` — seeded Monte Carlo over attempts: per-outcome and
+  per-item frequencies and expected quantities with run metadata
+  (seed + iterations). Estimates only, never exact claims.
 - `selection` — executable attempt semantics per mechanic over a
   `RandomSource`, with pre-validation before any draw is consumed.
 - `validation` — whole-project validation returning structured
