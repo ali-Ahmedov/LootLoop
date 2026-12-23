@@ -7,7 +7,8 @@ use crate::model::RewardTable;
 use crate::selection::validate_attempt_inputs;
 use serde::{Deserialize, Serialize};
 
-const EPSILON: f64 = 1e-12;
+const PROBABILITY_EPSILON: f64 = 1e-12;
+const QUANTITY_EPSILON: f64 = 1e-9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutcomeComparison {
@@ -21,6 +22,8 @@ pub struct OutcomeComparison {
     pub candidate_expected_quantity: Option<f64>,
     pub expected_quantity_delta: Option<f64>,
     pub changed: bool,
+    pub unsupported: bool,
+    pub comparable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +38,8 @@ pub struct ItemComparison {
     pub candidate_expected_quantity: Option<f64>,
     pub expected_quantity_delta: Option<f64>,
     pub changed: bool,
+    pub unsupported: bool,
+    pub comparable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +55,8 @@ pub struct AssertionComparison {
     pub candidate: AssertionResult,
     pub regressed: bool,
     pub improved: bool,
+    pub became_unsupported: bool,
+    pub became_supported: bool,
 }
 
 fn delta(baseline: Option<f64>, candidate: Option<f64>) -> Option<f64> {
@@ -66,21 +73,38 @@ fn is_changed(
     quantity_delta: Option<f64>,
 ) -> bool {
     in_baseline != in_candidate
-        || probability_delta.is_some_and(|d| d.abs() > EPSILON)
-        || quantity_delta.is_some_and(|d| d.abs() > EPSILON)
+        || probability_delta.is_some_and(|d| d.abs() > PROBABILITY_EPSILON)
+        || quantity_delta.is_some_and(|d| d.abs() > QUANTITY_EPSILON)
 }
 
-fn values_or_none(result: Result<f64>) -> Result<Option<f64>> {
+enum SideValue {
+    Value(f64),
+    Absent,
+    Unsupported,
+}
+
+fn side_value(result: Result<f64>) -> Result<SideValue> {
     match result {
-        Ok(value) => Ok(Some(value)),
-        Err(CoreError::Unsupported(_)) => Ok(None),
+        Ok(value) => Ok(SideValue::Value(value)),
+        Err(CoreError::Unsupported(_)) => Ok(SideValue::Unsupported),
         Err(error) => Err(error),
     }
 }
 
+fn option_of(side: &SideValue) -> Option<f64> {
+    match side {
+        SideValue::Value(value) => Some(*value),
+        SideValue::Absent | SideValue::Unsupported => None,
+    }
+}
+
+fn is_unsupported(sides: &[&SideValue]) -> bool {
+    sides.iter().any(|s| matches!(s, SideValue::Unsupported))
+}
+
 fn union_ids(baseline_ids: Vec<String>, candidate_ids: Vec<String>) -> Vec<String> {
-    let mut ordered = baseline_ids;
-    for id in candidate_ids {
+    let mut ordered: Vec<String> = Vec::new();
+    for id in baseline_ids.into_iter().chain(candidate_ids) {
         if !ordered.contains(&id) {
             ordered.push(id);
         }
@@ -98,28 +122,38 @@ pub fn compare_tables(baseline: &RewardTable, candidate: &RewardTable) -> Result
     );
     let mut outcomes = Vec::new();
     for outcome_id in outcome_ids {
-        let in_baseline = baseline.outcomes.iter().any(|o| o.id == outcome_id);
-        let in_candidate = candidate.outcomes.iter().any(|o| o.id == outcome_id);
-        let baseline_probability = if in_baseline {
-            values_or_none(outcome_probability(baseline, &outcome_id))?
+        let in_baseline = baseline
+            .outcomes
+            .iter()
+            .any(|o| o.enabled && o.id == outcome_id);
+        let in_candidate = candidate
+            .outcomes
+            .iter()
+            .any(|o| o.enabled && o.id == outcome_id);
+        let baseline_probability_side = if in_baseline {
+            side_value(outcome_probability(baseline, &outcome_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let candidate_probability = if in_candidate {
-            values_or_none(outcome_probability(candidate, &outcome_id))?
+        let candidate_probability_side = if in_candidate {
+            side_value(outcome_probability(candidate, &outcome_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let baseline_expected = if in_baseline {
-            values_or_none(expected_outcome_quantity(baseline, &outcome_id))?
+        let baseline_expected_side = if in_baseline {
+            side_value(expected_outcome_quantity(baseline, &outcome_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let candidate_expected = if in_candidate {
-            values_or_none(expected_outcome_quantity(candidate, &outcome_id))?
+        let candidate_expected_side = if in_candidate {
+            side_value(expected_outcome_quantity(candidate, &outcome_id))?
         } else {
-            None
+            SideValue::Absent
         };
+        let baseline_probability = option_of(&baseline_probability_side);
+        let candidate_probability = option_of(&candidate_probability_side);
+        let baseline_expected = option_of(&baseline_expected_side);
+        let candidate_expected = option_of(&candidate_expected_side);
         let probability_delta = delta(baseline_probability, candidate_probability);
         let expected_quantity_delta = delta(baseline_expected, candidate_expected);
         outcomes.push(OutcomeComparison {
@@ -129,6 +163,13 @@ pub fn compare_tables(baseline: &RewardTable, candidate: &RewardTable) -> Result
                 probability_delta,
                 expected_quantity_delta,
             ),
+            unsupported: is_unsupported(&[
+                &baseline_probability_side,
+                &candidate_probability_side,
+                &baseline_expected_side,
+                &candidate_expected_side,
+            ]),
+            comparable: probability_delta.is_some() && expected_quantity_delta.is_some(),
             outcome_id,
             in_baseline,
             in_candidate,
@@ -155,28 +196,38 @@ pub fn compare_tables(baseline: &RewardTable, candidate: &RewardTable) -> Result
     );
     let mut items = Vec::new();
     for item_id in item_ids {
-        let in_baseline = baseline.outcomes.iter().any(|o| o.item_id == item_id);
-        let in_candidate = candidate.outcomes.iter().any(|o| o.item_id == item_id);
-        let baseline_probability = if in_baseline {
-            values_or_none(item_probability(baseline, &item_id))?
+        let in_baseline = baseline
+            .outcomes
+            .iter()
+            .any(|o| o.enabled && o.item_id == item_id);
+        let in_candidate = candidate
+            .outcomes
+            .iter()
+            .any(|o| o.enabled && o.item_id == item_id);
+        let baseline_probability_side = if in_baseline {
+            side_value(item_probability(baseline, &item_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let candidate_probability = if in_candidate {
-            values_or_none(item_probability(candidate, &item_id))?
+        let candidate_probability_side = if in_candidate {
+            side_value(item_probability(candidate, &item_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let baseline_expected = if in_baseline {
-            values_or_none(expected_item_quantity(baseline, &item_id))?
+        let baseline_expected_side = if in_baseline {
+            side_value(expected_item_quantity(baseline, &item_id))?
         } else {
-            None
+            SideValue::Absent
         };
-        let candidate_expected = if in_candidate {
-            values_or_none(expected_item_quantity(candidate, &item_id))?
+        let candidate_expected_side = if in_candidate {
+            side_value(expected_item_quantity(candidate, &item_id))?
         } else {
-            None
+            SideValue::Absent
         };
+        let baseline_probability = option_of(&baseline_probability_side);
+        let candidate_probability = option_of(&candidate_probability_side);
+        let baseline_expected = option_of(&baseline_expected_side);
+        let candidate_expected = option_of(&candidate_expected_side);
         let probability_delta = delta(baseline_probability, candidate_probability);
         let expected_quantity_delta = delta(baseline_expected, candidate_expected);
         items.push(ItemComparison {
@@ -186,6 +237,13 @@ pub fn compare_tables(baseline: &RewardTable, candidate: &RewardTable) -> Result
                 probability_delta,
                 expected_quantity_delta,
             ),
+            unsupported: is_unsupported(&[
+                &baseline_probability_side,
+                &candidate_probability_side,
+                &baseline_expected_side,
+                &candidate_expected_side,
+            ]),
+            comparable: probability_delta.is_some() && expected_quantity_delta.is_some(),
             item_id,
             in_baseline,
             in_candidate,
@@ -217,6 +275,10 @@ pub fn compare_assertions(
                 && candidate_result.status == AssertionStatus::Fail,
             improved: baseline_result.status == AssertionStatus::Fail
                 && candidate_result.status == AssertionStatus::Pass,
+            became_unsupported: candidate_result.status == AssertionStatus::Unsupported
+                && baseline_result.status != AssertionStatus::Unsupported,
+            became_supported: baseline_result.status == AssertionStatus::Unsupported
+                && candidate_result.status != AssertionStatus::Unsupported,
             assertion: assertion.clone(),
             baseline: baseline_result,
             candidate: candidate_result,
@@ -320,6 +382,89 @@ mod tests {
     }
 
     #[test]
+    fn review_regressions_dedup_disabled_roundtrip_and_invalid() {
+        let mut gem_table = weighted(1.0, 1.0);
+        for outcome in &mut gem_table.outcomes {
+            outcome.item_id = "gem".to_string();
+        }
+        let gem_result = compare_tables(&gem_table, &gem_table).unwrap();
+        assert_eq!(gem_result.items.len(), 1);
+        assert!(gem_table.outcomes.iter().all(|o| o.enabled));
+
+        let mut baseline = weighted(1.0, 3.0);
+        baseline.outcomes[1].enabled = false;
+        let candidate = weighted(1.0, 3.0);
+        let disabled_result = compare_tables(&baseline, &candidate).unwrap();
+        let b = disabled_result
+            .outcomes
+            .iter()
+            .find(|o| o.outcome_id == "b")
+            .unwrap();
+        assert!(!b.in_baseline && b.in_candidate);
+        assert_eq!(b.baseline_probability, None);
+        assert!(b.changed);
+
+        let roundtrip = compare_tables(&candidate, &candidate).unwrap();
+        let json = serde_json::to_string(&roundtrip).unwrap();
+        let back: ComparisonResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, roundtrip);
+
+        let assertions = vec![Assertion::ProbabilityRange {
+            target: AssertionTarget {
+                kind: TargetKind::Outcome,
+                id: "a".to_string(),
+            },
+            min: 0.2,
+            max: 0.3,
+        }];
+        let comparisons = compare_assertions(&candidate, &candidate, &assertions).unwrap();
+        let json = serde_json::to_string(&comparisons).unwrap();
+        let back: Vec<AssertionComparison> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, comparisons);
+
+        let mut invalid = weighted(1.0, 3.0);
+        invalid.outcomes[0].probability = Some(0.5);
+        assert!(compare_tables(&candidate, &invalid).is_err());
+        assert!(compare_assertions(&invalid, &candidate, &assertions).is_err());
+    }
+
+    #[test]
+    fn unsupported_transitions_are_classified() {
+        let small = table(
+            SelectionConfig::WeightedSingle,
+            vec![
+                outcome("target", 1.0, None, 1, 1, true),
+                outcome("other", 1.0, None, 1, 1, true),
+            ],
+        );
+        let mut outcomes = vec![outcome("target", 1.0, None, 1, 1, true)];
+        for i in 0..30 {
+            outcomes.push(outcome(&format!("o{i}"), 1.0, None, 1, 1, true));
+        }
+        let large = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 1, max: 20 },
+                replacement: false,
+            },
+            outcomes,
+        );
+        let assertions = vec![Assertion::ProbabilityRange {
+            target: AssertionTarget {
+                kind: TargetKind::Outcome,
+                id: "target".to_string(),
+            },
+            min: 0.4,
+            max: 0.6,
+        }];
+        let forward = compare_assertions(&small, &large, &assertions).unwrap();
+        assert!(forward[0].became_unsupported);
+        assert!(!forward[0].regressed);
+        let reverse = compare_assertions(&large, &small, &assertions).unwrap();
+        assert!(reverse[0].became_supported);
+        assert!(!reverse[0].improved);
+    }
+
+    #[test]
     fn unsupported_exact_comparison_is_incomparable_not_changed() {
         let mut outcomes = vec![outcome("target", 1.0, None, 1, 1, true)];
         for i in 0..30 {
@@ -342,5 +487,7 @@ mod tests {
         assert_eq!(target.baseline_probability, None);
         assert_eq!(target.probability_delta, None);
         assert!(!target.changed);
+        assert!(target.unsupported);
+        assert!(!target.comparable);
     }
 }
