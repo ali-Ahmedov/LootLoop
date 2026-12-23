@@ -1,0 +1,55 @@
+# lootloop-api — public contracts
+
+Versioned JSON contracts between LootLoop clients (desktop UI now; CLI/MCP
+later) and the Rust engine. This crate owns the wire format only — domain
+types arrive with the project model task, simulation payloads later.
+No UI, Tauri, or persistence dependencies.
+
+## Wire format (schema version 1)
+
+Every payload is an envelope:
+
+```json
+{"schema_version":1,"data":{"message":"hello"}}
+```
+
+- `schema_version` (integer, required): contract version of `data`.
+- `data`: the payload of the specific operation.
+
+Errors are structured and stable:
+
+```json
+{"code":"validation","message":"bad weight"}
+```
+
+`code` is one of `validation`, `unsupported`, `internal`
+(`snake_case` strings, part of the contract). `message` is human-readable
+detail and may change without a version bump — clients must branch on
+`code`, never on `message` text.
+
+## Parsing rule
+
+Always enter through the checked parser, never bare deserialization:
+
+```rust
+let envelope = ApiEnvelope::<ContractPing>::from_json_str(json)?;
+```
+
+Malformed JSON yields a `validation` error; a `schema_version` outside the
+supported range (`MIN_SUPPORTED_SCHEMA_VERSION..=MAX_SUPPORTED_SCHEMA_VERSION`)
+yields an `unsupported` error. Version enforcement is therefore not
+opt-in: unversioned or future payloads fail loudly at the boundary.
+
+## Compatibility policy
+
+- Additive changes inside a version: none yet — treat every field/type
+  change as breaking until payload types exist.
+- Breaking wire changes bump `CURRENT_SCHEMA_VERSION` and widen the
+  supported range during migration; old versions are dropped only when
+  the range moves.
+- Receivers ignore unknown JSON fields within a supported version
+  (serde default); senders must not rely on that for new required data.
+- `CoreError` (engine) maps to `ApiError` codes by variant
+  (`Validation`→`validation`, `Unsupported`→`unsupported`,
+  `Internal`→`internal`); new engine variants must extend both enums
+  and this document in the same change.

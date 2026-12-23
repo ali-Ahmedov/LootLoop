@@ -49,7 +49,12 @@ impl From<CoreError> for ApiError {
 
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        let code = match self.code {
+            ApiErrorCode::Validation => "validation",
+            ApiErrorCode::Unsupported => "unsupported",
+            ApiErrorCode::Internal => "internal",
+        };
+        write!(f, "{code}: {}", self.message)
     }
 }
 
