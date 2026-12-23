@@ -104,6 +104,81 @@ export interface ExactSummary {
   items: ExactItemSummary[];
 }
 
+export type AssertionTarget = { kind: "outcome"; id: string } | { kind: "item"; id: string };
+
+export type Assertion =
+  | { kind: "probability_range"; target: AssertionTarget; min: number; max: number }
+  | { kind: "expected_quantity_range"; target: AssertionTarget; min: number; max: number }
+  | {
+      kind: "probability_within_attempts";
+      target: AssertionTarget;
+      attempts: number;
+      min: number;
+      max: number;
+    }
+  | { kind: "max_probability"; target: AssertionTarget; max: number };
+
+export type AssertionStatus = "pass" | "fail" | "unsupported";
+
+export interface AssertionResult {
+  status: AssertionStatus;
+  actual: number | null;
+  expected: string;
+  expected_min: number | null;
+  expected_max: number | null;
+  message: string;
+}
+
+export interface OutcomeComparison {
+  outcome_id: string;
+  in_baseline: boolean;
+  in_candidate: boolean;
+  baseline_probability: number | null;
+  candidate_probability: number | null;
+  probability_delta: number | null;
+  baseline_expected_quantity: number | null;
+  candidate_expected_quantity: number | null;
+  expected_quantity_delta: number | null;
+  changed: boolean;
+  unsupported: boolean;
+  comparable: boolean;
+}
+
+export interface ItemComparison {
+  item_id: string;
+  in_baseline: boolean;
+  in_candidate: boolean;
+  baseline_probability: number | null;
+  candidate_probability: number | null;
+  probability_delta: number | null;
+  baseline_expected_quantity: number | null;
+  candidate_expected_quantity: number | null;
+  expected_quantity_delta: number | null;
+  changed: boolean;
+  unsupported: boolean;
+  comparable: boolean;
+}
+
+export interface ComparisonResult {
+  outcomes: OutcomeComparison[];
+  items: ItemComparison[];
+}
+
+export interface AssertionComparison {
+  assertion: Assertion;
+  baseline: AssertionResult;
+  candidate: AssertionResult;
+  regressed: boolean;
+  improved: boolean;
+  became_unsupported: boolean;
+  became_supported: boolean;
+}
+
+export interface CompareResponse {
+  comparison: ComparisonResult;
+  assertions: AssertionComparison[];
+}
+
 export function nextId(prefix: string, existing: string[]): string {
   let n = existing.length + 1;
   while (existing.includes(`${prefix}-${n}`)) {

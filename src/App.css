@@ -318,3 +318,18 @@ select {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
+
+.status-pass {
+  font-weight: 650;
+}
+
+.status-fail {
+  font-weight: 650;
+  border-left: 4px solid var(--ink);
+  padding-left: 8px;
+}
+
+.status-unsupported {
+  border-left: 4px dashed var(--ink);
+  padding-left: 8px;
+}
