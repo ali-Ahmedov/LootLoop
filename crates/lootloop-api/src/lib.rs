@@ -1,0 +1,9 @@
+pub mod contract;
+pub mod error;
+pub mod version;
+
+pub use contract::{ApiEnvelope, ContractPing};
+pub use error::{ApiError, ApiErrorCode};
+pub use version::{
+    CURRENT_SCHEMA_VERSION, MAX_SUPPORTED_SCHEMA_VERSION, MIN_SUPPORTED_SCHEMA_VERSION,
+};
