@@ -20,8 +20,8 @@ pub fn capabilities_for(config: &SelectionConfig) -> MechanicCapabilities {
         SelectionConfig::WeightedSingle
         | SelectionConfig::IndependentRolls
         | SelectionConfig::MultipleWeighted { .. } => MechanicCapabilities {
-            exact_probability: false,
-            expected_quantity: false,
+            exact_probability: true,
+            expected_quantity: true,
             simulation: true,
         },
     }
@@ -104,7 +104,7 @@ fn weighted_pick<'a>(pool: &[&'a Outcome], rng: &mut dyn RandomSource) -> Result
     Ok(pool[weighted_pick_idx(pool, rng)?])
 }
 
-fn validate_attempt_inputs(table: &RewardTable) -> Result<()> {
+pub(crate) fn validate_attempt_inputs(table: &RewardTable) -> Result<()> {
     let independent = matches!(table.selection, SelectionConfig::IndependentRolls);
     let mut seen_ids: HashSet<&str> = HashSet::new();
     for outcome in &table.outcomes {
@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_declare_simulation_only_until_exact_module() {
+    fn capabilities_declare_exact_expected_and_simulation() {
         for config in [
             SelectionConfig::WeightedSingle,
             SelectionConfig::IndependentRolls,
@@ -563,7 +563,7 @@ mod tests {
             },
         ] {
             let caps = capabilities_for(&config);
-            assert!(!caps.exact_probability && !caps.expected_quantity && caps.simulation);
+            assert!(caps.exact_probability && caps.expected_quantity && caps.simulation);
         }
         let mut registry = crate::mechanic::MechanicRegistry::new();
         registry

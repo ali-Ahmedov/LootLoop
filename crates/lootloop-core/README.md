@@ -16,6 +16,9 @@ Modules:
   `Internal`) mapped to public `ApiError` codes by `lootloop-api`.
 - `rng` — deterministic seeded RNG (SplitMix64): identical seed and
   config reproduce identical unit streams across runs and platforms.
+- `exact` — analytical probabilities and expected quantities per
+  mechanic (no-replacement inclusion via subset DP, capped at 20
+  non-target outcomes; larger tables return Unsupported there).
 - `selection` — executable attempt semantics per mechanic over a
   `RandomSource`, with pre-validation before any draw is consumed.
 - `validation` — whole-project validation returning structured

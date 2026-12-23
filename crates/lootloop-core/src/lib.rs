@@ -1,4 +1,5 @@
 pub mod error;
+pub mod exact;
 pub mod mechanic;
 pub mod model;
 pub mod rng;
@@ -9,6 +10,10 @@ pub(crate) mod test_support;
 pub mod validation;
 
 pub use error::{CoreError, Result};
+pub use exact::{
+    expected_item_quantity, expected_outcome_quantity, item_probability, outcome_probability,
+    probability_item_in_attempts, probability_outcome_in_attempts,
+};
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use rng::SeededRng;
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
