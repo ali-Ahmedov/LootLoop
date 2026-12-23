@@ -15,6 +15,8 @@ import {
 } from "./model";
 import {
   errorText,
+  parseAssertionResultsEnvelope,
+  parseCompareEnvelope,
   parseExactEnvelope,
   parseProjectJson,
   parseSimulationEnvelope,
@@ -109,15 +111,27 @@ function App() {
   const [exactResult, setExactResult] = useState<ExactSummary | null>(null);
   const [runLabel, setRunLabel] = useState<string | null>(null);
   const projectRef = useRef<Project | null>(null);
+  const baselineRef = useRef<Project | null>(null);
+  const assertionsRef = useRef<Assertion[]>([]);
 
   useEffect(() => {
     projectRef.current = project;
   }, [project]);
 
   useEffect(() => {
+    baselineRef.current = baselineSnapshot;
+  }, [baselineSnapshot]);
+
+  useEffect(() => {
+    assertionsRef.current = assertions;
+  }, [assertions]);
+
+  useEffect(() => {
     setSimResult(null);
     setExactResult(null);
     setRunLabel(null);
+    setAssertResults(null);
+    setCompareResult(null);
   }, [project]);
   const active = SECTIONS.find((section) => section.id === activeId)!;
   const activeTable = project?.reward_tables.find((t) => t.id === activeTableId) ?? null;
@@ -442,38 +456,6 @@ function App() {
     );
   }
 
-  function envelopeData(value: unknown): unknown {
-    if (value === null || typeof value !== "object") throw new Error("response must be an object");
-    const record = value as Record<string, unknown>;
-    if (record.schema_version !== 1) {
-      throw new Error(`unsupported schema version: ${String(record.schema_version)}`);
-    }
-    return record.data;
-  }
-
-  function readAssertionResults(value: unknown): AssertionResult[] {
-    if (!Array.isArray(value)) throw new Error("assertion results must be an array");
-    return value.map((entry, i) => {
-      if (entry === null || typeof entry !== "object") {
-        throw new Error(`assertion result ${i} must be an object`);
-      }
-      const record = entry as Record<string, unknown>;
-      const status = record.status;
-      if (status !== "pass" && status !== "fail" && status !== "unsupported") {
-        throw new Error(`assertion result ${i} has an invalid status`);
-      }
-      const nullable = (v: unknown) => (v === null || typeof v === "number" ? v : Number.NaN);
-      return {
-        status,
-        actual: nullable(record.actual),
-        expected: String(record.expected ?? ""),
-        expected_min: nullable(record.expected_min),
-        expected_max: nullable(record.expected_max),
-        message: String(record.message ?? ""),
-      } as AssertionResult;
-    });
-  }
-
   function describeAssertion(assertion: Assertion): string {
     const target = `${assertion.target.kind}:${assertion.target.id}`;
     if (assertion.kind === "max_probability") return `P(${target}) <= ${assertion.max}`;
@@ -484,17 +466,20 @@ function App() {
     return `${label} in ${assertion.min}..=${assertion.max}`;
   }
 
+  function targetOptionsFor(kind: "outcome" | "item"): string[] {
+    if (project === null || simSource === undefined) return [];
+    const table = project.reward_tables.find((t) => t.id === simSource.table_id);
+    if (kind === "outcome") return table?.outcomes.map((o) => o.id) ?? [];
+    return [...new Set(table?.outcomes.map((o) => o.item_id) ?? [])];
+  }
+
   function addAssertion() {
     if (project === null || simSource === undefined) {
       showError("Add a reward source first.");
       return;
     }
-    const table = project.reward_tables.find((t) => t.id === simSource.table_id);
-    const options =
-      assertTargetKind === "outcome"
-        ? (table?.outcomes.map((o) => o.id) ?? [])
-        : [...new Set(table?.outcomes.map((o) => o.item_id) ?? [])];
-    const targetId = assertTargetId || options[0];
+    const options = targetOptionsFor(assertTargetKind);
+    const targetId = options.includes(assertTargetId) ? assertTargetId : options[0];
     if (!targetId) {
       showError("Choose a target first.");
       return;
@@ -503,55 +488,59 @@ function App() {
       assertTargetKind === "outcome"
         ? { kind: "outcome" as const, id: targetId }
         : { kind: "item" as const, id: targetId };
-    let assertion: Assertion;
-    if (assertKind === "probability_range") {
-      assertion = {
-        kind: assertKind,
-        target,
-        min: numberValue(assertMin, "minimum"),
-        max: numberValue(assertMax, "maximum"),
-      };
-    } else if (assertKind === "expected_quantity_range") {
-      assertion = {
-        kind: assertKind,
-        target,
-        min: numberValue(assertMin, "minimum"),
-        max: numberValue(assertMax, "maximum"),
-      };
-    } else if (assertKind === "probability_within_attempts") {
-      const attempts = Number(assertAttempts);
-      if (!Number.isSafeInteger(attempts) || attempts < 1) {
-        showError("Attempts must be a positive integer.");
-        return;
+    const parseBound = (raw: string, label: string): number | null => {
+      const value = Number(raw);
+      if (raw.trim() === "" || !Number.isFinite(value)) {
+        showError(`Invalid ${label} value.`);
+        return null;
       }
-      assertion = {
-        kind: assertKind,
-        target,
-        attempts,
-        min: numberValue(assertMin, "minimum"),
-        max: numberValue(assertMax, "maximum"),
-      };
+      return value;
+    };
+    const max = parseBound(assertMax, "maximum");
+    if (max === null) return;
+    let assertion: Assertion;
+    if (assertKind === "max_probability") {
+      assertion = { kind: assertKind, target, max };
     } else {
-      assertion = {
-        kind: assertKind,
-        target,
-        max: numberValue(assertMax, "maximum"),
-      };
+      const min = parseBound(assertMin, "minimum");
+      if (min === null) return;
+      if (assertKind === "probability_within_attempts") {
+        const attempts = Number(assertAttempts);
+        if (!Number.isSafeInteger(attempts) || attempts < 1) {
+          showError("Attempts must be a positive integer.");
+          return;
+        }
+        assertion = { kind: assertKind, target, attempts, min, max };
+      } else {
+        assertion = { kind: assertKind, target, min, max };
+      }
     }
     setAssertions([...assertions, assertion]);
     setAssertResults(null);
+    setCompareResult(null);
   }
 
   async function evaluateAssertions() {
     if (project === null || simSource === undefined) return;
+    const snapshotProject = project;
+    const snapshotAssertions = assertions;
     setPanelBusy(true);
     try {
       const raw = await invoke<unknown>("evaluate_assertions_command", {
-        project,
+        project: snapshotProject,
         sourceId: simSource.id,
-        assertions,
+        assertions: snapshotAssertions,
       });
-      setAssertResults(readAssertionResults(envelopeData(raw)));
+      if (projectRef.current !== snapshotProject || assertionsRef.current !== snapshotAssertions) {
+        showError("Project or assertions changed during evaluation — results discarded.");
+        return;
+      }
+      const parsed = parseAssertionResultsEnvelope(raw);
+      if (!parsed.ok) {
+        showError(`Invalid assertion response: ${parsed.error}`);
+        return;
+      }
+      setAssertResults(parsed.data);
       showInfo("Assertions evaluated (exact).");
     } catch (error) {
       showError(errorText(error));
@@ -569,27 +558,34 @@ function App() {
       showError("Capture a baseline with a reward source first.");
       return;
     }
+    const snapshotProject = project;
+    const snapshotBaseline = baselineSnapshot;
+    const snapshotAssertions = assertions;
     setPanelBusy(true);
     try {
       const raw = await invoke<unknown>("compare_command", {
-        baselineProject: baselineSnapshot,
-        candidateProject: project,
+        baselineProject: snapshotBaseline,
+        candidateProject: snapshotProject,
         request: {
           baseline_source_id: baselineSource.id,
           candidate_source_id: simSource.id,
-          assertions,
+          assertions: snapshotAssertions,
         },
       });
-      const data = envelopeData(raw) as CompareResponse;
       if (
-        data === null ||
-        typeof data !== "object" ||
-        !Array.isArray(data.comparison?.outcomes) ||
-        !Array.isArray(data.assertions)
+        projectRef.current !== snapshotProject ||
+        baselineRef.current !== snapshotBaseline ||
+        assertionsRef.current !== snapshotAssertions
       ) {
-        throw new Error("comparison response has an unexpected shape");
+        showError("Inputs changed during comparison — results discarded.");
+        return;
       }
-      setCompareResult(data);
+      const parsed = parseCompareEnvelope(raw);
+      if (!parsed.ok) {
+        showError(`Invalid comparison response: ${parsed.error}`);
+        return;
+      }
+      setCompareResult(parsed.data);
       showInfo("Comparison complete.");
     } catch (error) {
       showError(errorText(error));
@@ -600,15 +596,10 @@ function App() {
 
   function renderAssertions() {
     if (project === null) return null;
-    const table =
-      simSource !== undefined
-        ? project.reward_tables.find((t) => t.id === simSource.table_id)
-        : undefined;
-    const targetOptions =
-      assertTargetKind === "outcome"
-        ? (table?.outcomes.map((o) => o.id) ?? [])
-        : [...new Set(table?.outcomes.map((o) => o.item_id) ?? [])];
-    const effectiveTargetId = assertTargetId || targetOptions[0] || "";
+    const targetOptions = targetOptionsFor(assertTargetKind);
+    const effectiveTargetId = targetOptions.includes(assertTargetId)
+      ? assertTargetId
+      : (targetOptions[0] ?? "");
     return (
       <div>
         {renderFormIssues()}
@@ -622,7 +613,12 @@ function App() {
                 <select
                   disabled={panelBusy}
                   value={simSource?.id ?? ""}
-                  onChange={(e) => setSimSourceId(e.target.value)}
+                  onChange={(e) => {
+                    setSimSourceId(e.target.value);
+                    setAssertTargetId("");
+                    setAssertResults(null);
+                    setCompareResult(null);
+                  }}
                 >
                   {project.reward_sources.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -634,6 +630,7 @@ function App() {
               <label>
                 Assertion kind
                 <select
+                  disabled={panelBusy}
                   value={assertKind}
                   onChange={(e) => setAssertKind(e.target.value as Assertion["kind"])}
                 >
@@ -646,6 +643,7 @@ function App() {
               <label>
                 Target kind
                 <select
+                  disabled={panelBusy}
                   value={assertTargetKind}
                   onChange={(e) => {
                     setAssertTargetKind(e.target.value as "outcome" | "item");
@@ -659,6 +657,7 @@ function App() {
               <label>
                 Target
                 <select
+                  disabled={panelBusy}
                   value={effectiveTargetId}
                   onChange={(e) => setAssertTargetId(e.target.value)}
                 >
@@ -672,23 +671,32 @@ function App() {
               {assertKind !== "max_probability" && (
                 <label>
                   Min
-                  <input value={assertMin} onChange={(e) => setAssertMin(e.target.value)} />
+                  <input
+                    disabled={panelBusy}
+                    value={assertMin}
+                    onChange={(e) => setAssertMin(e.target.value)}
+                  />
                 </label>
               )}
               <label>
                 Max
-                <input value={assertMax} onChange={(e) => setAssertMax(e.target.value)} />
+                <input
+                  disabled={panelBusy}
+                  value={assertMax}
+                  onChange={(e) => setAssertMax(e.target.value)}
+                />
               </label>
               {assertKind === "probability_within_attempts" && (
                 <label>
                   Attempts
                   <input
+                    disabled={panelBusy}
                     value={assertAttempts}
                     onChange={(e) => setAssertAttempts(e.target.value)}
                   />
                 </label>
               )}
-              <button type="button" onClick={addAssertion}>
+              <button type="button" disabled={panelBusy} onClick={addAssertion}>
                 Add assertion
               </button>
             </div>
@@ -701,9 +709,11 @@ function App() {
                     {describeAssertion(assertion)}{" "}
                     <button
                       type="button"
+                      disabled={panelBusy}
                       onClick={() => {
                         setAssertions(assertions.filter((_, j) => j !== i));
                         setAssertResults(null);
+                        setCompareResult(null);
                       }}
                     >
                       Remove
@@ -723,6 +733,7 @@ function App() {
               <ul className="list">
                 {assertResults.map((result, i) => (
                   <li key={i} className={`status-${result.status}`}>
+                    {assertions[i] ? `${describeAssertion(assertions[i])} — ` : ""}
                     {result.status.toUpperCase()}: {result.message}
                     {result.actual === null ? " (no exact value)" : ` (actual ${result.actual})`}
                   </li>
@@ -735,6 +746,13 @@ function App() {
     );
   }
 
+  function captureBaseline() {
+    if (project === null) return;
+    setBaselineSnapshot(JSON.parse(JSON.stringify(project)) as Project);
+    setBaselineSourceId("");
+    setCompareResult(null);
+  }
+
   function renderCompare() {
     if (project === null) return null;
     const fmtDelta = (v: number | null) =>
@@ -742,7 +760,25 @@ function App() {
     const changedOutcomes = compareResult?.comparison.outcomes.filter((o) => o.changed) ?? [];
     const changedItems = compareResult?.comparison.items.filter((i) => i.changed) ?? [];
     const transitions =
-      compareResult?.assertions.filter((a) => a.regressed || a.became_unsupported) ?? [];
+      compareResult?.assertions.filter(
+        (a) => a.regressed || a.improved || a.became_unsupported || a.became_supported,
+      ) ?? [];
+    const deltaText = (entry: {
+      probability_delta: number | null;
+      expected_quantity_delta: number | null;
+      unsupported: boolean;
+      comparable: boolean;
+      in_baseline: boolean;
+      in_candidate: boolean;
+    }) => {
+      if (entry.unsupported) return "unsupported (exact unavailable)";
+      if (!entry.comparable) {
+        if (!entry.in_baseline) return "absent in baseline";
+        if (!entry.in_candidate) return "absent in candidate";
+        return "incomparable";
+      }
+      return `probability ${fmtDelta(entry.probability_delta)}, expected quantity ${fmtDelta(entry.expected_quantity_delta)} per attempt`;
+    };
     return (
       <div>
         {baselineSnapshot === null ? (
@@ -753,10 +789,9 @@ function App() {
             </p>
             <button
               type="button"
+              disabled={panelBusy}
               onClick={() => {
-                setBaselineSnapshot(JSON.parse(JSON.stringify(project)) as Project);
-                setBaselineSourceId("");
-                setCompareResult(null);
+                captureBaseline();
                 showInfo("Baseline captured.");
               }}
             >
@@ -769,6 +804,7 @@ function App() {
               <label>
                 Baseline source
                 <select
+                  disabled={panelBusy}
                   value={
                     baselineSnapshot.reward_sources.find((s) => s.id === baselineSourceId)?.id ??
                     baselineSnapshot.reward_sources[0]?.id ??
@@ -788,7 +824,10 @@ function App() {
                 <select
                   disabled={panelBusy}
                   value={simSource?.id ?? ""}
-                  onChange={(e) => setSimSourceId(e.target.value)}
+                  onChange={(e) => {
+                    setSimSourceId(e.target.value);
+                    setCompareResult(null);
+                  }}
                 >
                   {project.reward_sources.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -800,14 +839,7 @@ function App() {
               <button type="button" disabled={panelBusy} onClick={() => void runCompare()}>
                 {panelBusy ? "Comparing…" : "Compare configurations"}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setBaselineSnapshot(JSON.parse(JSON.stringify(project)) as Project);
-                  setBaselineSourceId("");
-                  setCompareResult(null);
-                }}
-              >
+              <button type="button" onClick={captureBaseline}>
                 Recapture baseline
               </button>
             </div>
@@ -816,15 +848,19 @@ function App() {
                 {changedOutcomes.length === 0 && changedItems.length === 0 && (
                   <p className="muted">No changes detected.</p>
                 )}
+                {compareResult !== null &&
+                  compareResult.comparison.outcomes.some((o) => o.unsupported) && (
+                    <p className="muted">
+                      Some entries are exact-unsupported and cannot be compared.
+                    </p>
+                  )}
                 {changedOutcomes.length > 0 && (
                   <>
                     <h3>Changed outcomes</h3>
                     <ul className="list">
                       {changedOutcomes.map((o) => (
                         <li key={o.outcome_id}>
-                          {o.outcome_id}: probability {fmtDelta(o.probability_delta)}, expected
-                          quantity {fmtDelta(o.expected_quantity_delta)} per attempt
-                          {o.unsupported ? " (exact unsupported)" : ""}
+                          {o.outcome_id}: {deltaText(o)}
                         </li>
                       ))}
                     </ul>
@@ -836,9 +872,7 @@ function App() {
                     <ul className="list">
                       {changedItems.map((i) => (
                         <li key={i.item_id}>
-                          {i.item_id}: probability {fmtDelta(i.probability_delta)}, expected
-                          quantity {fmtDelta(i.expected_quantity_delta)} per attempt
-                          {i.unsupported ? " (exact unsupported)" : ""}
+                          {i.item_id}: {deltaText(i)}
                         </li>
                       ))}
                     </ul>
@@ -849,9 +883,24 @@ function App() {
                     <h3>Assertion regressions</h3>
                     <ul className="list">
                       {transitions.map((a, i) => (
-                        <li key={i} className={a.regressed ? "status-fail" : "status-unsupported"}>
+                        <li
+                          key={i}
+                          className={
+                            a.regressed
+                              ? "status-fail"
+                              : a.became_unsupported
+                                ? "status-unsupported"
+                                : "status-pass"
+                          }
+                        >
                           {describeAssertion(a.assertion)} —{" "}
-                          {a.regressed ? "REGRESSED (pass → fail)" : "BECAME UNSUPPORTED"}
+                          {a.regressed
+                            ? "REGRESSED (pass → fail)"
+                            : a.improved
+                              ? "IMPROVED (fail → pass)"
+                              : a.became_supported
+                                ? "BECAME SUPPORTED"
+                                : "BECAME UNSUPPORTED"}
                         </li>
                       ))}
                     </ul>

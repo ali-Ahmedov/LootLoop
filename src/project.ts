@@ -1,4 +1,7 @@
 import type {
+  Assertion,
+  AssertionResult,
+  CompareResponse,
   ExactSummary,
   Outcome,
   Project,
@@ -310,6 +313,136 @@ export function projectFormIssues(project: Project): string[] {
     }
   });
   return issues;
+}
+
+function readAssertionResult(entry: unknown, path: string): AssertionResult {
+  if (!isRecord(entry)) throw new Error(`${path} must be an object`);
+  const status = entry.status;
+  if (status !== "pass" && status !== "fail" && status !== "unsupported") {
+    throw new Error(`${path}.status is invalid`);
+  }
+  return {
+    status,
+    actual: nullableNumber(entry.actual, `${path}.actual`),
+    expected: reqString(entry, "expected", path),
+    expected_min: nullableNumber(entry.expected_min, `${path}.expected_min`),
+    expected_max: nullableNumber(entry.expected_max, `${path}.expected_max`),
+    message: reqString(entry, "message", path),
+  };
+}
+
+export function parseAssertionResultsEnvelope(value: unknown): EnvelopeResult<AssertionResult[]> {
+  try {
+    if (!isRecord(value)) throw new Error("response must be an object");
+    if (value.schema_version !== 1) {
+      throw new Error(`unsupported schema version: ${String(value.schema_version)}`);
+    }
+    const data = value.data;
+    if (!Array.isArray(data)) throw new Error("assertion results must be an array");
+    return {
+      ok: true,
+      data: data.map((entry, i) => readAssertionResult(entry, `results[${i}]`)),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid assertion response.",
+    };
+  }
+}
+
+function readComparisonEntry(entry: unknown, path: string, idKey: string): Record<string, unknown> {
+  if (!isRecord(entry)) throw new Error(`${path} must be an object`);
+  const readBool = (key: string) => reqBoolean(entry, key, path);
+  const readNullable = (key: string) => nullableNumber(entry[key], `${path}.${key}`);
+  return {
+    [idKey]: reqString(entry, idKey, path),
+    in_baseline: readBool("in_baseline"),
+    in_candidate: readBool("in_candidate"),
+    baseline_probability: readNullable("baseline_probability"),
+    candidate_probability: readNullable("candidate_probability"),
+    probability_delta: readNullable("probability_delta"),
+    baseline_expected_quantity: readNullable("baseline_expected_quantity"),
+    candidate_expected_quantity: readNullable("candidate_expected_quantity"),
+    expected_quantity_delta: readNullable("expected_quantity_delta"),
+    changed: readBool("changed"),
+    unsupported: readBool("unsupported"),
+    comparable: readBool("comparable"),
+  };
+}
+
+function readAssertionShape(entry: unknown, path: string): Assertion {
+  if (!isRecord(entry)) throw new Error(`${path} must be an object`);
+  const kind = reqString(entry, "kind", path);
+  if (
+    kind !== "probability_range" &&
+    kind !== "expected_quantity_range" &&
+    kind !== "probability_within_attempts" &&
+    kind !== "max_probability"
+  ) {
+    throw new Error(`${path}.kind is unsupported: ${kind}`);
+  }
+  if (!isRecord(entry.target)) throw new Error(`${path}.target must be an object`);
+  const targetKind = reqString(entry.target, "kind", `${path}.target`);
+  if (targetKind !== "outcome" && targetKind !== "item") {
+    throw new Error(`${path}.target.kind is unsupported: ${targetKind}`);
+  }
+  reqString(entry.target, "id", `${path}.target`);
+  if (kind !== "max_probability") {
+    finiteNumber(entry.min, `${path}.min`);
+    finiteNumber(entry.max, `${path}.max`);
+  } else {
+    finiteNumber(entry.max, `${path}.max`);
+  }
+  if (kind === "probability_within_attempts") {
+    finiteNumber(entry.attempts, `${path}.attempts`);
+  }
+  return entry as Assertion;
+}
+
+export function parseCompareEnvelope(value: unknown): EnvelopeResult<CompareResponse> {
+  try {
+    const data = envelopeData(value);
+    if (!isRecord(data) || !isRecord(data.comparison)) {
+      throw new Error("comparison must be an object");
+    }
+    if (!Array.isArray(data.comparison.outcomes) || !Array.isArray(data.comparison.items)) {
+      throw new Error("comparison outcomes/items must be arrays");
+    }
+    if (!Array.isArray(data.assertions)) {
+      throw new Error("comparison assertions must be an array");
+    }
+    return {
+      ok: true,
+      data: {
+        comparison: {
+          outcomes: data.comparison.outcomes.map((entry, i) =>
+            readComparisonEntry(entry, `outcomes[${i}]`, "outcome_id"),
+          ) as unknown as CompareResponse["comparison"]["outcomes"],
+          items: data.comparison.items.map((entry, i) =>
+            readComparisonEntry(entry, `items[${i}]`, "item_id"),
+          ) as unknown as CompareResponse["comparison"]["items"],
+        },
+        assertions: data.assertions.map((entry, i) => {
+          if (!isRecord(entry)) throw new Error(`assertions[${i}] must be an object`);
+          return {
+            assertion: readAssertionShape(entry.assertion, `assertions[${i}].assertion`),
+            baseline: readAssertionResult(entry.baseline, `assertions[${i}].baseline`),
+            candidate: readAssertionResult(entry.candidate, `assertions[${i}].candidate`),
+            regressed: reqBoolean(entry, "regressed", `assertions[${i}]`),
+            improved: reqBoolean(entry, "improved", `assertions[${i}]`),
+            became_unsupported: reqBoolean(entry, "became_unsupported", `assertions[${i}]`),
+            became_supported: reqBoolean(entry, "became_supported", `assertions[${i}]`),
+          };
+        }),
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid comparison response.",
+    };
+  }
 }
 
 export type RunInputsResult =

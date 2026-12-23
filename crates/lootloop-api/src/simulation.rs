@@ -67,18 +67,7 @@ pub fn exact_summary(
     source_id: &str,
 ) -> Result<ApiEnvelope<ExactSummary>, ApiError> {
     ensure_valid(project).map_err(ApiError::from)?;
-    let source = project
-        .reward_sources
-        .iter()
-        .find(|s| s.id == source_id)
-        .ok_or_else(|| ApiError::validation(format!("unknown reward source id: {source_id}")))?;
-    let table = project
-        .reward_tables
-        .iter()
-        .find(|t| t.id == source.table_id)
-        .ok_or_else(|| {
-            ApiError::validation(format!("unknown reward table id: {}", source.table_id))
-        })?;
+    let table = crate::comparison::resolve_table(project, source_id)?;
     let mut outcomes = Vec::new();
     for outcome in &table.outcomes {
         outcomes.push(ExactOutcomeSummary {

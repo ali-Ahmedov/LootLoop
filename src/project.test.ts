@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { emptyProject, nextId, type Project } from "./model";
 import {
   errorText,
+  parseAssertionResultsEnvelope,
+  parseCompareEnvelope,
   parseExactEnvelope,
   parseProjectJson,
   parseSimulationEnvelope,
@@ -155,6 +157,89 @@ describe("response envelope parsing", () => {
         },
       }).ok,
     ).toBe(true);
+  });
+});
+
+describe("assertion and compare envelope parsing", () => {
+  it("round-trips assertion results including unsupported null actual", () => {
+    const result = parseAssertionResultsEnvelope({
+      schema_version: 1,
+      data: [
+        {
+          status: "unsupported",
+          actual: null,
+          expected: "0.2..=0.3",
+          expected_min: 0.2,
+          expected_max: 0.3,
+          message: "unsupported: exact unavailable",
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data[0].status).toBe("unsupported");
+      expect(result.data[0].actual).toBeNull();
+    }
+  });
+
+  it("rejects malformed assertion results and compare payloads", () => {
+    expect(
+      parseAssertionResultsEnvelope({
+        schema_version: 1,
+        data: [
+          {
+            status: "banana",
+            actual: 1,
+            expected: "x",
+            expected_min: 0,
+            expected_max: 1,
+            message: "m",
+          },
+        ],
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseCompareEnvelope({
+        schema_version: 1,
+        data: { comparison: { outcomes: [], items: [{ item_id: "gem" }] }, assertions: [] },
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseCompareEnvelope({
+        schema_version: 2,
+        data: { comparison: { outcomes: [], items: [] }, assertions: [] },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts a well-formed compare envelope", () => {
+    const result = parseCompareEnvelope({
+      schema_version: 1,
+      data: {
+        comparison: {
+          outcomes: [
+            {
+              outcome_id: "a",
+              in_baseline: true,
+              in_candidate: true,
+              baseline_probability: 0.25,
+              candidate_probability: 0.5,
+              probability_delta: 0.25,
+              baseline_expected_quantity: 0.25,
+              candidate_expected_quantity: 0.5,
+              expected_quantity_delta: 0.25,
+              changed: true,
+              unsupported: false,
+              comparable: true,
+            },
+          ],
+          items: [],
+        },
+        assertions: [],
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.comparison.outcomes[0].outcome_id).toBe("a");
   });
 });
 
