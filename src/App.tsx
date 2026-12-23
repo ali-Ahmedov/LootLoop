@@ -1,49 +1,106 @@
 import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare";
 
-  async function greet() {
-    setGreetMsg(await invoke("greet", { name }));
-  }
+interface Section {
+  id: SectionId;
+  label: string;
+  heading: string;
+  emptyTitle: string;
+  emptyText: string;
+}
+
+const SECTIONS: Section[] = [
+  {
+    id: "projects",
+    label: "Projects",
+    heading: "Projects",
+    emptyTitle: "No project loaded",
+    emptyText: "Create or open a game project to start designing loot systems.",
+  },
+  {
+    id: "tables",
+    label: "Tables",
+    heading: "Loot tables",
+    emptyTitle: "No loot table selected",
+    emptyText: "Load a project, then pick a reward source to edit its table.",
+  },
+  {
+    id: "simulate",
+    label: "Simulate",
+    heading: "Simulation",
+    emptyTitle: "Nothing to simulate yet",
+    emptyText: "Load a project, then run exact calculations or a seeded simulation.",
+  },
+  {
+    id: "assertions",
+    label: "Assertions",
+    heading: "Balance assertions",
+    emptyTitle: "No assertions yet",
+    emptyText: "Define balance targets and evaluate them against exact probabilities.",
+  },
+  {
+    id: "compare",
+    label: "Compare",
+    heading: "Compare configurations",
+    emptyTitle: "Nothing to compare yet",
+    emptyText: "Load two configurations to see probability and quantity changes.",
+  },
+];
+
+function App() {
+  const [activeId, setActiveId] = useState<SectionId>("projects");
+  const [notice, setNotice] = useState<string | null>(null);
+  const active = SECTIONS.find((s) => s.id === activeId) ?? SECTIONS[0];
 
   return (
-    <main className="container">
-      <h1>LootLoop</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+    <div className="app">
+      <header className="topbar">
+        <span className="brand">LootLoop</span>
+        <label className="project-select">
+          <span>Project</span>
+          <select aria-label="Select project" disabled>
+            <option>No project loaded</option>
+          </select>
+        </label>
+        <span className="spacer" />
+        <span className="version">v0.1.0 in development</span>
+      </header>
+      <div className="body">
+        <nav className="sidenav" aria-label="Sections">
+          {SECTIONS.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className={section.id === activeId ? "nav-item active" : "nav-item"}
+              aria-current={section.id === activeId ? "page" : undefined}
+              onClick={() => setActiveId(section.id)}
+            >
+              {section.label}
+            </button>
+          ))}
+        </nav>
+        <main className="main">
+          {notice !== null && (
+            <div className="notice" role="status">
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          <h1>{active.heading}</h1>
+          <section className="panel empty-state">
+            <h2>{active.emptyTitle}</h2>
+            <p>{active.emptyText}</p>
+            <button type="button" disabled title="Available after a project can be loaded">
+              {active.id === "projects" ? "New project" : "Open project first"}
+            </button>
+          </section>
+        </main>
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+    </div>
   );
 }
 
