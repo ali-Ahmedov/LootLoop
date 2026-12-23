@@ -4,6 +4,7 @@ use crate::{CoreError, Result};
 pub struct MechanicCapabilities {
     pub exact_probability: bool,
     pub expected_quantity: bool,
+    pub simulation: bool,
 }
 
 pub trait Mechanic {
@@ -32,12 +33,11 @@ impl MechanicRegistry {
         Ok(())
     }
 
-    pub fn find(&self, id: &str) -> Result<&dyn Mechanic> {
+    pub fn find(&self, id: &str) -> Option<&dyn Mechanic> {
         self.mechanics
             .iter()
             .map(|m| m.as_ref() as &dyn Mechanic)
             .find(|m| m.id() == id)
-            .ok_or_else(|| CoreError::Unsupported(format!("unsupported mechanic: {id}")))
     }
 
     pub fn ids(&self) -> Vec<&str> {
@@ -68,6 +68,7 @@ mod tests {
             MechanicCapabilities {
                 exact_probability: true,
                 expected_quantity: false,
+                simulation: true,
             }
         }
     }
@@ -76,22 +77,17 @@ mod tests {
     fn find_returns_registered_mechanic() {
         let mut registry = MechanicRegistry::new();
         registry.register(Box::new(Fixed)).unwrap();
-        let found = registry.find("fixed-test").unwrap();
+        let found = registry.find("fixed-test").expect("registered mechanic");
         assert!(found.capabilities().exact_probability);
         assert!(!found.capabilities().expected_quantity);
+        assert!(found.capabilities().simulation);
         assert_eq!(registry.ids(), vec!["fixed-test"]);
     }
 
     #[test]
-    fn find_unknown_is_unsupported() {
+    fn find_unknown_returns_none() {
         let registry = MechanicRegistry::new();
-        match registry.find("nope") {
-            Err(CoreError::Unsupported(message)) => {
-                assert_eq!(message, "unsupported mechanic: nope");
-            }
-            Ok(_) => panic!("expected unsupported mechanic error"),
-            Err(_) => panic!("expected unsupported mechanic error variant"),
-        }
+        assert!(registry.find("nope").is_none());
     }
 
     #[test]
