@@ -74,25 +74,35 @@ pub struct AssertionResult {
     pub status: AssertionStatus,
     pub actual: Option<f64>,
     pub expected: String,
+    pub expected_min: Option<f64>,
+    pub expected_max: Option<f64>,
     pub message: String,
 }
 
-fn validate_probability_bounds(min: f64, max: f64) -> Result<()> {
-    if !min.is_finite() || !max.is_finite() || min < 0.0 || max > 1.0 || min > max {
+fn validate_bounds(min: f64, max: f64, label: &str, probability: bool) -> Result<()> {
+    let invalid = !min.is_finite()
+        || !max.is_finite()
+        || min < 0.0
+        || min > max
+        || (probability && max > 1.0);
+    if invalid {
         return Err(CoreError::Validation(format!(
-            "invalid probability range {min}..={max}"
+            "invalid {label} range {min}..={max}"
         )));
     }
     Ok(())
 }
 
+fn validate_probability_bounds(min: f64, max: f64) -> Result<()> {
+    validate_bounds(min, max, "probability", true)
+}
+
 fn validate_quantity_bounds(min: f64, max: f64) -> Result<()> {
-    if !min.is_finite() || !max.is_finite() || min < 0.0 || min > max {
-        return Err(CoreError::Validation(format!(
-            "invalid expected quantity range {min}..={max}"
-        )));
-    }
-    Ok(())
+    validate_bounds(min, max, "expected quantity", false)
+}
+
+fn in_range(value: f64, min: f64, max: f64) -> bool {
+    value >= min && value <= max
 }
 
 fn target_probability(table: &RewardTable, target: &AssertionTarget) -> Result<f64> {
@@ -120,9 +130,11 @@ fn target_probability_in_attempts(
     }
 }
 
-fn finish(
+fn finish_evaluation(
     actual: Result<f64>,
     expected: String,
+    expected_min: Option<f64>,
+    expected_max: Option<f64>,
     predicate: impl Fn(f64) -> bool,
 ) -> Result<AssertionResult> {
     match actual {
@@ -140,6 +152,8 @@ fn finish(
                 status,
                 actual: Some(value),
                 expected: expected.clone(),
+                expected_min,
+                expected_max,
                 message: format!("{verdict}: actual {value} vs expected {expected}"),
             })
         }
@@ -147,6 +161,8 @@ fn finish(
             status: AssertionStatus::Unsupported,
             actual: None,
             expected,
+            expected_min,
+            expected_max,
             message,
         }),
         Err(error) => Err(error),
@@ -159,16 +175,24 @@ pub fn evaluate(table: &RewardTable, assertion: &Assertion) -> Result<AssertionR
         Assertion::ProbabilityRange { target, min, max } => {
             validate_probability_bounds(*min, *max)?;
             let expected = format!("{min}..={max}");
-            finish(target_probability(table, target), expected, |v| {
-                v >= *min && v <= *max
-            })
+            finish_evaluation(
+                target_probability(table, target),
+                expected,
+                Some(*min),
+                Some(*max),
+                |v| in_range(v, *min, *max),
+            )
         }
         Assertion::ExpectedQuantityRange { target, min, max } => {
             validate_quantity_bounds(*min, *max)?;
             let expected = format!("{min}..={max}");
-            finish(target_expected_quantity(table, target), expected, |v| {
-                v >= *min && v <= *max
-            })
+            finish_evaluation(
+                target_expected_quantity(table, target),
+                expected,
+                Some(*min),
+                Some(*max),
+                |v| in_range(v, *min, *max),
+            )
         }
         Assertion::ProbabilityWithinAttempts {
             target,
@@ -183,16 +207,24 @@ pub fn evaluate(table: &RewardTable, assertion: &Assertion) -> Result<AssertionR
                 ));
             }
             let expected = format!("{min}..={max} within {attempts} attempts");
-            finish(
+            finish_evaluation(
                 target_probability_in_attempts(table, target, *attempts),
                 expected,
-                |v| v >= *min && v <= *max,
+                Some(*min),
+                Some(*max),
+                |v| in_range(v, *min, *max),
             )
         }
         Assertion::MaxProbability { target, max } => {
             validate_probability_bounds(0.0, *max)?;
             let expected = format!("<={max}");
-            finish(target_probability(table, target), expected, |v| v <= *max)
+            finish_evaluation(
+                target_probability(table, target),
+                expected,
+                None,
+                Some(*max),
+                |v| v <= *max,
+            )
         }
     }
 }
@@ -246,6 +278,34 @@ mod tests {
         let result = evaluate(&t, &assertion).unwrap();
         assert_eq!(result.status, AssertionStatus::Pass);
         assert_eq!(result.actual, Some(0.75));
+
+        let item_quantity = Assertion::ExpectedQuantityRange {
+            target: AssertionTarget::item("item-a"),
+            min: 0.5,
+            max: 1.0,
+        };
+        let result = evaluate(&t, &item_quantity).unwrap();
+        assert_eq!(result.status, AssertionStatus::Pass);
+        assert_eq!(result.actual, Some(0.75));
+
+        let item_probability = Assertion::ProbabilityRange {
+            target: AssertionTarget::item("item-a"),
+            min: 0.2,
+            max: 0.3,
+        };
+        let result = evaluate(&t, &item_probability).unwrap();
+        assert_eq!(result.status, AssertionStatus::Pass);
+        assert_eq!(result.actual, Some(0.25));
+
+        let item_within = Assertion::ProbabilityWithinAttempts {
+            target: AssertionTarget::item("item-a"),
+            attempts: 2,
+            min: 0.4,
+            max: 0.5,
+        };
+        let result = evaluate(&t, &item_within).unwrap();
+        assert_eq!(result.status, AssertionStatus::Pass);
+        assert_eq!(result.actual, Some(0.4375));
     }
 
     #[test]
@@ -334,6 +394,50 @@ mod tests {
             max: 1.0,
         };
         assert!(evaluate(&t, &zero_attempts).is_err());
+    }
+
+    #[test]
+    fn all_assertion_variants_and_results_round_trip() {
+        let variants = [
+            Assertion::ExpectedQuantityRange {
+                target: AssertionTarget::item("gem"),
+                min: 0.5,
+                max: 1.0,
+            },
+            Assertion::ProbabilityWithinAttempts {
+                target: AssertionTarget::outcome("a"),
+                attempts: 20,
+                min: 0.6,
+                max: 0.7,
+            },
+            Assertion::MaxProbability {
+                target: AssertionTarget::item("gem"),
+                max: 0.4,
+            },
+        ];
+        for assertion in variants {
+            let json = serde_json::to_string(&assertion).unwrap();
+            let back: Assertion = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, assertion);
+        }
+        let item_json = serde_json::to_string(&variants[0]).unwrap();
+        assert!(item_json.contains("\"kind\":\"expected_quantity_range\""));
+        assert!(item_json.contains("\"target\":{\"kind\":\"item\",\"id\":\"gem\"}"));
+
+        let t = weighted();
+        let pass = evaluate(
+            &t,
+            &Assertion::MaxProbability {
+                target: AssertionTarget::outcome("a"),
+                max: 0.3,
+            },
+        )
+        .unwrap();
+        let pass_json = serde_json::to_string(&pass).unwrap();
+        assert!(pass_json.contains("\"status\":\"pass\""));
+        assert!(pass_json.contains("\"expected_min\":null"));
+        let pass_back: AssertionResult = serde_json::from_str(&pass_json).unwrap();
+        assert_eq!(pass_back, pass);
     }
 
     #[test]
