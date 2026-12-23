@@ -17,8 +17,8 @@ pub struct OutcomeStats {
     pub item_id: String,
     pub attempts_with_grant: u64,
     pub total_quantity: u64,
-    pub probability: f64,
-    pub expected_quantity: f64,
+    pub observed_probability: f64,
+    pub observed_expected_quantity: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,8 +26,8 @@ pub struct ItemStats {
     pub item_id: String,
     pub attempts_with_grant: u64,
     pub total_quantity: u64,
-    pub probability: f64,
-    pub expected_quantity: f64,
+    pub observed_probability: f64,
+    pub observed_expected_quantity: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +37,31 @@ pub struct SimulationResult {
     pub total_grants: u64,
     pub outcomes: Vec<OutcomeStats>,
     pub items: Vec<ItemStats>,
+}
+
+fn rate(part: u64, total: f64) -> f64 {
+    part as f64 / total
+}
+
+pub fn simulate_project(
+    project: &crate::model::Project,
+    source_id: &str,
+    request: &SimulationRequest,
+) -> Result<SimulationResult> {
+    crate::validation::ensure_valid(project)?;
+    let source = project
+        .reward_sources
+        .iter()
+        .find(|s| s.id == source_id)
+        .ok_or_else(|| CoreError::Validation(format!("unknown reward source id: {source_id}")))?;
+    let table = project
+        .reward_tables
+        .iter()
+        .find(|t| t.id == source.table_id)
+        .ok_or_else(|| {
+            CoreError::Validation(format!("unknown reward table id: {}", source.table_id))
+        })?;
+    simulate(table, request)
 }
 
 pub fn simulate(table: &RewardTable, request: &SimulationRequest) -> Result<SimulationResult> {
@@ -99,8 +124,8 @@ pub fn simulate(table: &RewardTable, request: &SimulationRequest) -> Result<Simu
                 item_id: outcome.item_id.clone(),
                 attempts_with_grant: attempts_with,
                 total_quantity: quantity,
-                probability: attempts_with as f64 / iterations,
-                expected_quantity: quantity as f64 / iterations,
+                observed_probability: rate(attempts_with, iterations),
+                observed_expected_quantity: rate(quantity, iterations),
             }
         })
         .collect();
@@ -113,8 +138,8 @@ pub fn simulate(table: &RewardTable, request: &SimulationRequest) -> Result<Simu
                 item_id: item_id.to_string(),
                 attempts_with_grant: attempts_with,
                 total_quantity: quantity,
-                probability: attempts_with as f64 / iterations,
-                expected_quantity: quantity as f64 / iterations,
+                observed_probability: rate(attempts_with, iterations),
+                observed_expected_quantity: rate(quantity, iterations),
             }
         })
         .collect();
@@ -204,7 +229,11 @@ mod tests {
             .iter()
             .find(|o| o.outcome_id == "b")
             .unwrap();
-        assert!((0.72..=0.78).contains(&b.probability), "{}", b.probability);
+        assert!(
+            (0.72..=0.78).contains(&b.observed_probability),
+            "{}",
+            b.observed_probability
+        );
         assert_eq!(result.total_grants, 4000);
         assert_eq!(result.seed, 99);
         assert_eq!(result.iterations, 4000);
@@ -226,8 +255,8 @@ mod tests {
         .unwrap();
         assert_eq!(result.outcomes[0].attempts_with_grant, 100);
         assert_eq!(result.outcomes[0].total_quantity, 200);
-        assert_eq!(result.outcomes[0].probability, 1.0);
-        assert_eq!(result.outcomes[0].expected_quantity, 2.0);
+        assert_eq!(result.outcomes[0].observed_probability, 1.0);
+        assert_eq!(result.outcomes[0].observed_expected_quantity, 2.0);
         assert_eq!(result.items.len(), 1);
         assert_eq!(result.items[0].total_quantity, 200);
         assert_eq!(result.total_grants, 100);
@@ -259,7 +288,101 @@ mod tests {
         assert_eq!(b.total_quantity, 0);
         assert_eq!(result.items.len(), 2);
         let item_b = result.items.iter().find(|i| i.item_id == "item-b").unwrap();
-        assert_eq!(item_b.probability, 0.0);
+        assert_eq!(item_b.observed_probability, 0.0);
+    }
+
+    #[test]
+    fn request_and_result_round_trip_through_json() {
+        let t = weighted_table();
+        let req = SimulationRequest {
+            seed: 5,
+            iterations: 25,
+        };
+        let req_back: SimulationRequest =
+            serde_json::from_str(&serde_json::to_string(&req).unwrap()).unwrap();
+        assert_eq!(req_back, req);
+        let result = simulate(&t, &req).unwrap();
+        let back: SimulationResult =
+            serde_json::from_str(&serde_json::to_string(&result).unwrap()).unwrap();
+        assert_eq!(back, result);
+    }
+
+    #[test]
+    fn simulate_project_runs_full_validation_first() {
+        use crate::model::{Project, RewardSource};
+        let mut project = Project {
+            id: "demo".to_string(),
+            name: "Demo".to_string(),
+            items: vec![
+                crate::model::Item {
+                    id: "item-a".to_string(),
+                    name: "A".to_string(),
+                    category_id: None,
+                },
+                crate::model::Item {
+                    id: "item-b".to_string(),
+                    name: "B".to_string(),
+                    category_id: None,
+                },
+            ],
+            categories: vec![],
+            variables: vec![],
+            reward_sources: vec![RewardSource {
+                id: "src".to_string(),
+                name: "Source".to_string(),
+                table_id: "t".to_string(),
+            }],
+            reward_tables: vec![weighted_table()],
+        };
+        project.reward_tables[0].id = "t".to_string();
+        let req = SimulationRequest {
+            seed: 1,
+            iterations: 10,
+        };
+        assert!(simulate_project(&project, "src", &req).is_ok());
+        assert!(matches!(
+            simulate_project(&project, "missing", &req),
+            Err(CoreError::Validation(_))
+        ));
+        project.reward_tables[0].outcomes[0].item_id = "dangling".to_string();
+        assert!(matches!(
+            simulate_project(&project, "src", &req),
+            Err(CoreError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn empty_table_is_rejected() {
+        let t = table(SelectionConfig::WeightedSingle, vec![]);
+        let req = SimulationRequest {
+            seed: 1,
+            iterations: 10,
+        };
+        assert!(matches!(simulate(&t, &req), Err(CoreError::Validation(_))));
+    }
+
+    #[test]
+    fn single_iteration_matches_direct_attempt_stream() {
+        let t = weighted_table();
+        let result = simulate(
+            &t,
+            &SimulationRequest {
+                seed: 99,
+                iterations: 1,
+            },
+        )
+        .unwrap();
+        let mut rng = SeededRng::new(99);
+        let direct = crate::selection::attempt(&t, &mut rng).unwrap();
+        assert_eq!(result.total_grants as usize, direct.len());
+        assert_eq!(
+            result.outcomes[0].total_quantity,
+            direct
+                .iter()
+                .filter(|g| g.outcome_id == "a")
+                .map(|g| g.quantity as u64)
+                .sum::<u64>()
+        );
     }
 
     #[test]

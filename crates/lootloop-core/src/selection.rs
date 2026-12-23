@@ -105,6 +105,11 @@ fn weighted_pick<'a>(pool: &[&'a Outcome], rng: &mut dyn RandomSource) -> Result
 }
 
 pub(crate) fn validate_attempt_inputs(table: &RewardTable) -> Result<()> {
+    if table.outcomes.is_empty() {
+        return Err(CoreError::Validation(
+            "reward table must have at least one outcome".to_string(),
+        ));
+    }
     let independent = matches!(table.selection, SelectionConfig::IndependentRolls);
     let mut seen_ids: HashSet<&str> = HashSet::new();
     for outcome in &table.outcomes {

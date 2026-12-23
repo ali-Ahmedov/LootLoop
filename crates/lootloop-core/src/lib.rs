@@ -19,5 +19,7 @@ pub use exact::{
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use rng::SeededRng;
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
-pub use simulation::{ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate};
+pub use simulation::{
+    ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
+};
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
