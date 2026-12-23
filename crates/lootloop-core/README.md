@@ -1,0 +1,28 @@
+# lootloop-core
+
+Deterministic loot-balancing engine core: domain models, validation,
+exact probability, seeded Monte Carlo simulation, balance assertions,
+and configuration comparison. It depends on no UI framework, no Tauri,
+no persistence, and no network — domain objects are validated in memory
+and every result is reproducible from config + seed.
+
+Modules:
+
+- `model` — project/items/categories/variables/sources/tables/outcomes
+  and selection configurations (serde types; invariants in the workspace
+  specification, `agents/SPECIFICATION.md`).
+- `error` — `CoreError` conventions (`Validation` / `Unsupported` /
+  `Internal`) mapped to public `ApiError` codes by `lootloop-api`.
+- `mechanic` — the pluggable distribution seam: `Mechanic` trait,
+  declared capabilities (exact probability / expected quantity /
+  simulation), and `MechanicRegistry`. Behavior dispatch grows here as
+  mechanics are specified (LL-006 onward) without engine rewrites.
+
+Invariants the model layer relies on (enforced by validation, LL-007):
+ids non-empty and unique per collection; every reference resolves;
+weights finite and ≥ 0; independent-roll probabilities present iff the
+mechanic is `independent_rolls` and always within [0, 1]; quantity
+ranges `1 ≤ min ≤ max`; weighted mechanics have positive total enabled
+weight; no-replacement draw maxima do not exceed distinct selectable
+outcomes. Disabled outcomes are excluded from calculations but still
+validate fully.
