@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::error::{CoreError, Result};
 use crate::mechanic::{Mechanic, MechanicCapabilities};
 use crate::model::{Outcome, QuantityRange, RewardTable, SelectionConfig};
@@ -54,13 +56,10 @@ fn next_unit_checked(rng: &mut dyn RandomSource) -> Result<f64> {
 }
 
 fn validate_quantity_range(range: &QuantityRange) -> Result<()> {
-    if range.min == 0 || range.min > range.max {
-        return Err(CoreError::Validation(format!(
-            "invalid quantity range {}..={}",
-            range.min, range.max
-        )));
+    match crate::validation::quantity_range_error(range) {
+        Some(message) => Err(CoreError::Validation(message)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn roll_quantity(range: &QuantityRange, rng: &mut dyn RandomSource) -> Result<u32> {
@@ -107,7 +106,19 @@ fn weighted_pick<'a>(pool: &[&'a Outcome], rng: &mut dyn RandomSource) -> Result
 
 fn validate_attempt_inputs(table: &RewardTable) -> Result<()> {
     let independent = matches!(table.selection, SelectionConfig::IndependentRolls);
+    let mut seen_ids: HashSet<&str> = HashSet::new();
     for outcome in &table.outcomes {
+        if outcome.id.trim().is_empty() {
+            return Err(CoreError::Validation(
+                "outcome id must not be empty".to_string(),
+            ));
+        }
+        if !seen_ids.insert(outcome.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "duplicate outcome id: {}",
+                outcome.id
+            )));
+        }
         validate_quantity_range(&outcome.quantity)?;
         if !outcome.weight.is_finite() || outcome.weight < 0.0 {
             return Err(CoreError::Validation(format!(
@@ -476,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn no_replacement_with_duplicate_ids_still_picks_distinct_ids() {
+    fn duplicate_outcome_ids_are_rejected() {
         let t = table(
             SelectionConfig::MultipleWeighted {
                 draws: QuantityRange { min: 2, max: 2 },
@@ -489,9 +500,10 @@ mod tests {
             ],
         );
         let mut rng = StubRng::new(&[0.0, 0.0, 0.0, 0.99, 0.0]);
-        let grants = attempt(&t, &mut rng).unwrap();
-        assert_eq!(grants.len(), 2);
-        assert_ne!(grants[0].outcome_id, grants[1].outcome_id);
+        assert!(matches!(
+            attempt(&t, &mut rng),
+            Err(CoreError::Validation(_))
+        ));
     }
 
     #[test]

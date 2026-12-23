@@ -24,7 +24,6 @@ fn non_empty(issues: &mut Vec<ValidationIssue>, path: String, value: &str, what:
 
 fn check_unique<'a>(
     issues: &mut Vec<ValidationIssue>,
-    _collection: &str,
     entries: impl Iterator<Item = (&'a str, String)>,
 ) {
     let mut seen: HashSet<&str> = HashSet::new();
@@ -37,12 +36,35 @@ fn check_unique<'a>(
     }
 }
 
-fn validate_quantity_range(issues: &mut Vec<ValidationIssue>, path: String, range: &QuantityRange) {
+pub(crate) fn quantity_range_error(range: &QuantityRange) -> Option<String> {
     if range.min == 0 || range.min > range.max {
+        Some(format!(
+            "invalid quantity range {}..={}",
+            range.min, range.max
+        ))
+    } else {
+        None
+    }
+}
+
+fn validate_quantity_range(issues: &mut Vec<ValidationIssue>, path: String, range: &QuantityRange) {
+    if let Some(message) = quantity_range_error(range) {
+        issue(issues, path, message);
+    }
+}
+
+fn check_positive_total(issues: &mut Vec<ValidationIssue>, base: &str, table: &RewardTable) {
+    let total: f64 = table
+        .outcomes
+        .iter()
+        .filter(|o| o.enabled)
+        .map(|o| o.weight)
+        .sum();
+    if !total.is_finite() || total <= 0.0 {
         issue(
             issues,
-            path,
-            format!("invalid quantity range {}..={}", range.min, range.max),
+            format!("{base}.outcomes"),
+            "weighted selection requires positive total enabled weight",
         );
     }
 }
@@ -108,7 +130,6 @@ fn validate_table(
     }
     check_unique(
         issues,
-        "outcomes",
         table
             .outcomes
             .iter()
@@ -128,35 +149,11 @@ fn validate_table(
     match &table.selection {
         SelectionConfig::IndependentRolls => {}
         SelectionConfig::WeightedSingle => {
-            let total: f64 = table
-                .outcomes
-                .iter()
-                .filter(|o| o.enabled)
-                .map(|o| o.weight)
-                .sum();
-            if !total.is_finite() || total <= 0.0 {
-                issue(
-                    issues,
-                    format!("{base}.outcomes"),
-                    "weighted selection requires positive total enabled weight",
-                );
-            }
+            check_positive_total(issues, &base, table);
         }
         SelectionConfig::MultipleWeighted { draws, replacement } => {
             validate_quantity_range(issues, format!("{base}.selection.draws"), draws);
-            let total: f64 = table
-                .outcomes
-                .iter()
-                .filter(|o| o.enabled)
-                .map(|o| o.weight)
-                .sum();
-            if !total.is_finite() || total <= 0.0 {
-                issue(
-                    issues,
-                    format!("{base}.outcomes"),
-                    "weighted selection requires positive total enabled weight",
-                );
-            }
+            check_positive_total(issues, &base, table);
             if !replacement {
                 let distinct = table
                     .outcomes
@@ -190,7 +187,6 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
 
     check_unique(
         &mut issues,
-        "items",
         project
             .items
             .iter()
@@ -199,7 +195,6 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
     );
     check_unique(
         &mut issues,
-        "categories",
         project
             .categories
             .iter()
@@ -208,7 +203,6 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
     );
     check_unique(
         &mut issues,
-        "variables",
         project
             .variables
             .iter()
@@ -217,7 +211,6 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
     );
     check_unique(
         &mut issues,
-        "reward_sources",
         project
             .reward_sources
             .iter()
@@ -226,7 +219,6 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
     );
     check_unique(
         &mut issues,
-        "reward_tables",
         project
             .reward_tables
             .iter()
@@ -313,15 +305,18 @@ pub fn validate_project(project: &Project) -> Vec<ValidationIssue> {
 
 pub fn ensure_valid(project: &Project) -> Result<()> {
     let issues = validate_project(project);
-    match issues.first() {
-        None => Ok(()),
-        Some(first) => Err(CoreError::Validation(format!(
-            "{} validation issue(s): first at {}: {}",
-            issues.len(),
-            first.path,
-            first.message
-        ))),
+    if issues.is_empty() {
+        return Ok(());
     }
+    let details = issues
+        .iter()
+        .map(|i| format!("{}: {}", i.path, i.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(CoreError::Validation(format!(
+        "{} validation issue(s): {details}",
+        issues.len()
+    )))
 }
 
 #[cfg(test)]
@@ -456,6 +451,53 @@ mod tests {
             replacement: false,
         };
         assert!(paths(&p).contains(&"reward_tables[0].selection.draws.max".to_string()));
+    }
+
+    #[test]
+    fn issue_messages_are_populated_and_serializable() {
+        let mut p = valid_project();
+        p.reward_tables[0].outcomes[0].item_id = "missing-item".to_string();
+        let issues = validate_project(&p);
+        let found = issues
+            .iter()
+            .find(|i| i.path == "reward_tables[0].outcomes[0].item_id")
+            .expect("item issue");
+        assert!(found.message.contains("unknown item: missing-item"));
+        let json = serde_json::to_string(found).unwrap();
+        let back: ValidationIssue = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back, found);
+    }
+
+    #[test]
+    fn disabled_outcome_fields_still_validate() {
+        let mut p = valid_project();
+        p.reward_tables[0].outcomes[0].enabled = false;
+        p.reward_tables[0].outcomes[0].probability = Some(0.5);
+        p.reward_tables[0].outcomes[0].quantity = QuantityRange { min: 0, max: 0 };
+        let found = paths(&p);
+        assert!(found.contains(&"reward_tables[0].outcomes[0].probability".to_string()));
+        assert!(found.contains(&"reward_tables[0].outcomes[0].quantity".to_string()));
+    }
+
+    #[test]
+    fn negative_and_nonfinite_weights_are_reported() {
+        for weight in [-1.0, f64::NAN, f64::INFINITY] {
+            let mut p = valid_project();
+            p.reward_tables[0].outcomes[0].weight = weight;
+            assert!(paths(&p).contains(&"reward_tables[0].outcomes[0].weight".to_string()));
+        }
+    }
+
+    #[test]
+    fn duplicate_table_ids_and_all_disabled_are_reported() {
+        let mut p = valid_project();
+        let duplicate = p.reward_tables[0].clone();
+        p.reward_tables.push(duplicate);
+        assert!(paths(&p).contains(&"reward_tables[1].id".to_string()));
+
+        let mut p = valid_project();
+        p.reward_tables[0].outcomes[0].enabled = false;
+        assert!(paths(&p).contains(&"reward_tables[0].outcomes".to_string()));
     }
 
     #[test]
