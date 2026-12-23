@@ -3,6 +3,9 @@ target/
 **/target/
 
 # Node / Vite
+logs
+*.log
+npm-debug.log*
 node_modules/
 dist/
 dist-ssr/
@@ -18,5 +21,6 @@ src-tauri/gen/
 # OS / editor
 .DS_Store
 Thumbs.db
-.vscode/
+.vscode/*
+!.vscode/extensions.json
 .idea/
