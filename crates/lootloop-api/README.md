@@ -10,7 +10,7 @@ No UI, Tauri, or persistence dependencies.
 Every payload is an envelope:
 
 ```json
-{"schema_version":1,"data":{"message":"hello"}}
+{ "schema_version": 1, "data": { "message": "hello" } }
 ```
 
 - `schema_version` (integer, required): contract version of `data`.
@@ -19,7 +19,7 @@ Every payload is an envelope:
 Errors are structured and stable:
 
 ```json
-{"code":"validation","message":"bad weight"}
+{ "code": "validation", "message": "bad weight" }
 ```
 
 `code` is one of `validation`, `unsupported`, `internal`

@@ -3,6 +3,7 @@ dist
 target
 src-tauri/gen
 package-lock.json
+opencode.jsonc
 src/assets
 public
 src-tauri/icons
