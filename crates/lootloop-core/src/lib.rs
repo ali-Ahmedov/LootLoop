@@ -1,4 +1,5 @@
 pub mod assertions;
+pub mod comparison;
 pub mod error;
 pub mod exact;
 pub mod mechanic;
@@ -13,6 +14,10 @@ pub mod validation;
 
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,
+};
+pub use comparison::{
+    AssertionComparison, ComparisonResult, ItemComparison, OutcomeComparison, compare_assertions,
+    compare_tables,
 };
 pub use error::{CoreError, Result};
 pub use exact::{

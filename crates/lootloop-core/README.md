@@ -20,6 +20,9 @@ Modules:
   mechanic (no-replacement inclusion via a draw-limited subset DP;
   tables whose DP state budget is exceeded return Unsupported there
   rather than an approximate number).
+- `comparison` — two-configuration comparison: per-outcome/item
+  probability and expected-quantity deltas with presence flags, plus
+  assertion regression/improvement detection.
 - `assertions` — balance assertions (probability/expected-quantity
   ranges, within-N-attempts, max probability) evaluated exact-first,
   returning PASS/FAIL/UNSUPPORTED with actual vs expected values.
