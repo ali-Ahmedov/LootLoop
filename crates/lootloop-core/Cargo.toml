@@ -1,0 +1,5 @@
+[package]
+name = "lootloop-core"
+version = "0.1.0"
+description = "LootLoop deterministic loot-balancing engine core"
+edition = "2024"
