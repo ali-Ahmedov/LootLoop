@@ -1,8 +1,7 @@
 # lootloop-api — public contracts
 
 Versioned JSON contracts between LootLoop clients (desktop UI now; CLI/MCP
-later) and the Rust engine. This crate owns the wire format only — domain
-types arrive with the project model task, simulation payloads later.
+later) and the Rust engine. This crate owns the wire format only.
 No UI, Tauri, or persistence dependencies.
 
 ## Wire format (schema version 1)
@@ -26,6 +25,16 @@ Errors are structured and stable:
 (`snake_case` strings, part of the contract). `message` is human-readable
 detail and may change without a version bump — clients must branch on
 `code`, never on `message` text.
+
+## Simulation payloads (LL-011)
+
+Request (`SimulationApiRequest`): `source_id` (reward source), `seed`,
+`iterations`. Response: envelope whose `data` is the engine
+`SimulationResult` — seed/iterations metadata, per-outcome and per-item
+`observed_probability` / `observed_expected_quantity` estimates (never
+exact claims), attempt counts, quantity totals, and total grants.
+Unknown source, invalid project, and zero iterations return structured
+`validation` errors (branch on `code`, not message text).
 
 ## Parsing rule
 

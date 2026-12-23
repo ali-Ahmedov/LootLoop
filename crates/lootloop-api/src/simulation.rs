@@ -29,6 +29,14 @@ mod tests {
     use super::*;
     use crate::error::ApiErrorCode;
 
+    fn req(source_id: &str, seed: u64, iterations: u32) -> SimulationApiRequest {
+        SimulationApiRequest {
+            source_id: source_id.to_string(),
+            seed,
+            iterations,
+        }
+    }
+
     fn sample_project() -> Project {
         serde_json::from_str(
             r#"{"id":"demo","name":"Demo","items":[{"id":"item-a","name":"A"},{"id":"item-b","name":"B"}],"categories":[],"variables":[],"reward_sources":[{"id":"src","name":"Source","table_id":"t"}],"reward_tables":[{"id":"t","name":"Table","selection":{"mechanic":"weighted_single"},"outcomes":[{"id":"a","item_id":"item-a","weight":1.0,"quantity":{"min":1,"max":1}},{"id":"b","item_id":"item-b","weight":3.0,"quantity":{"min":1,"max":1}}]}]}"#,
@@ -39,11 +47,7 @@ mod tests {
     #[test]
     fn run_simulation_returns_versioned_envelope() {
         let project = sample_project();
-        let request = SimulationApiRequest {
-            source_id: "src".to_string(),
-            seed: 99,
-            iterations: 4000,
-        };
+        let request = req("src", 99, 4000);
         let envelope = run_simulation(&project, &request).unwrap();
         assert_eq!(envelope.schema_version, crate::CURRENT_SCHEMA_VERSION);
         assert_eq!(envelope.data.seed, 99);
@@ -57,25 +61,16 @@ mod tests {
     #[test]
     fn unknown_source_is_structured_validation_error() {
         let project = sample_project();
-        let request = SimulationApiRequest {
-            source_id: "missing".to_string(),
-            seed: 1,
-            iterations: 10,
-        };
+        let request = req("missing", 1, 10);
         let err = run_simulation(&project, &request).unwrap_err();
         assert_eq!(err.code, ApiErrorCode::Validation);
-        assert!(err.message.contains("missing"));
     }
 
     #[test]
     fn invalid_project_is_rejected_before_simulation() {
         let mut project = sample_project();
         project.reward_tables[0].outcomes[0].item_id = "dangling".to_string();
-        let request = SimulationApiRequest {
-            source_id: "src".to_string(),
-            seed: 1,
-            iterations: 10,
-        };
+        let request = req("src", 1, 10);
         let err = run_simulation(&project, &request).unwrap_err();
         assert_eq!(err.code, ApiErrorCode::Validation);
     }
@@ -83,11 +78,7 @@ mod tests {
     #[test]
     fn zero_iterations_are_rejected() {
         let project = sample_project();
-        let request = SimulationApiRequest {
-            source_id: "src".to_string(),
-            seed: 1,
-            iterations: 0,
-        };
+        let request = req("src", 1, 0);
         let err = run_simulation(&project, &request).unwrap_err();
         assert_eq!(err.code, ApiErrorCode::Validation);
     }
