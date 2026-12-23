@@ -146,6 +146,7 @@ function App() {
         i.category_id === categoryId ? { id: i.id, name: i.name } : i,
       ),
     });
+    if (itemCategoryId === categoryId) setItemCategoryId("");
   }
 
   function addItem() {
@@ -174,9 +175,16 @@ function App() {
       "var",
       project.variables.map((v) => v.id),
     );
+    if (variableKind === "numeric") {
+      const numeric = Number(variableValue);
+      if (variableValue.trim() === "" || !Number.isFinite(numeric)) {
+        showError("Invalid numeric variable value.");
+        return;
+      }
+    }
     const value =
       variableKind === "numeric"
-        ? { kind: "numeric" as const, value: numberValue(variableValue, "numeric variable") }
+        ? { kind: "numeric" as const, value: Number(variableValue) }
         : { kind: "tag" as const, value: variableValue };
     setProject({ ...project, variables: [...project.variables, { id, name, value }] });
     setVariableName("");
@@ -233,6 +241,7 @@ function App() {
       reward_tables: project.reward_tables.filter((t) => t.id !== activeTable.id),
     });
     setActiveTableId(null);
+    if (sourceTableId === activeTable.id) setSourceTableId("");
   }
 
   function updateActiveTable(patch: Partial<Project["reward_tables"][number]>) {
@@ -297,7 +306,9 @@ function App() {
       (project.items.length > 0 ||
         project.reward_tables.length > 0 ||
         project.categories.length > 0 ||
-        project.reward_sources.length > 0);
+        project.reward_sources.length > 0 ||
+        project.variables.length > 0 ||
+        project.name !== "Untitled project");
     if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
       return;
     }
@@ -309,7 +320,12 @@ function App() {
     setProject(result.project);
     setActiveTableId(result.project.reward_tables[0]?.id ?? null);
     resetDrafts();
-    showInfo("Project imported.");
+    const issues = projectFormIssues(result.project);
+    if (issues.length > 0) {
+      showError(`Project imported with ${issues.length} issue(s). First: ${issues[0]}`);
+    } else {
+      showInfo("Project imported.");
+    }
   }
 
   function renderFormIssues() {
@@ -470,7 +486,24 @@ function App() {
           <ul className="list">
             {project.variables.map((v) => (
               <li key={v.id}>
-                {v.name}: {String(v.value.value)}{" "}
+                {v.name}:{" "}
+                <input
+                  aria-label={`Variable ${v.id} value`}
+                  value={String(v.value.value)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const next =
+                      v.value.kind === "numeric"
+                        ? { kind: "numeric" as const, value: numberValue(raw, "variable value") }
+                        : { kind: "tag" as const, value: raw };
+                    setProject({
+                      ...project,
+                      variables: project.variables.map((x) =>
+                        x.id === v.id ? { ...x, value: next } : x,
+                      ),
+                    });
+                  }}
+                />{" "}
                 <button
                   type="button"
                   onClick={() =>
@@ -516,8 +549,36 @@ function App() {
           <ul className="list">
             {project.reward_sources.map((s) => (
               <li key={s.id}>
-                {s.name} →{" "}
-                {project.reward_tables.find((t) => t.id === s.table_id)?.name ?? s.table_id}{" "}
+                <input
+                  aria-label={`Reward source ${s.id} name`}
+                  value={s.name}
+                  onChange={(e) =>
+                    setProject({
+                      ...project,
+                      reward_sources: project.reward_sources.map((x) =>
+                        x.id === s.id ? { ...x, name: e.target.value } : x,
+                      ),
+                    })
+                  }
+                />{" "}
+                <select
+                  aria-label={`Reward source ${s.id} table`}
+                  value={s.table_id}
+                  onChange={(e) =>
+                    setProject({
+                      ...project,
+                      reward_sources: project.reward_sources.map((x) =>
+                        x.id === s.id ? { ...x, table_id: e.target.value } : x,
+                      ),
+                    })
+                  }
+                >
+                  {project.reward_tables.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>{" "}
                 <button
                   type="button"
                   onClick={() =>
@@ -720,7 +781,7 @@ function App() {
                         step="any"
                         min={0}
                         max={1}
-                        value={outcome.probability ?? 0.5}
+                        value={outcome.probability ?? ""}
                         onChange={(e) =>
                           updateOutcome(outcome.id, {
                             probability: numberValue(e.target.value, "probability"),
