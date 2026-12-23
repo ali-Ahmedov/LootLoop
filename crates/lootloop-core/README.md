@@ -9,8 +9,9 @@ and every result is reproducible from config + seed.
 Modules:
 
 - `model` — project/items/categories/variables/sources/tables/outcomes
-  and selection configurations (serde types; invariants in the workspace
-  specification, `agents/SPECIFICATION.md`).
+  and selection configurations (serde types; invariants are documented
+  in the LootLoop workspace specification, which lives outside this
+  repository in the workspace `agents/` folder).
 - `error` — `CoreError` conventions (`Validation` / `Unsupported` /
   `Internal`) mapped to public `ApiError` codes by `lootloop-api`.
 - `mechanic` — the pluggable distribution seam: `Mechanic` trait,
@@ -20,9 +21,10 @@ Modules:
 
 Invariants the model layer relies on (enforced by validation, LL-007):
 ids non-empty and unique per collection; every reference resolves;
-weights finite and ≥ 0; independent-roll probabilities present iff the
-mechanic is `independent_rolls` and always within [0, 1]; quantity
-ranges `1 ≤ min ≤ max`; weighted mechanics have positive total enabled
-weight; no-replacement draw maxima do not exceed distinct selectable
-outcomes. Disabled outcomes are excluded from calculations but still
-validate fully.
+item and category names non-empty; numeric variable values finite;
+every reward table has at least one outcome; weights finite and ≥ 0;
+independent-roll probabilities present iff the mechanic is
+`independent_rolls` and always within [0, 1]; quantity ranges
+`1 ≤ min ≤ max`; weighted mechanics have positive total enabled weight;
+no-replacement draw maxima do not exceed distinct selectable outcomes.
+Disabled outcomes are excluded from calculations but still validate fully.

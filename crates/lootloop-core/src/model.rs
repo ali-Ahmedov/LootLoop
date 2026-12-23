@@ -8,15 +8,10 @@ fn default_true() -> bool {
 pub struct Project {
     pub id: String,
     pub name: String,
-    #[serde(default)]
     pub items: Vec<Item>,
-    #[serde(default)]
     pub categories: Vec<Category>,
-    #[serde(default)]
     pub variables: Vec<Variable>,
-    #[serde(default)]
     pub reward_sources: Vec<RewardSource>,
-    #[serde(default)]
     pub reward_tables: Vec<RewardTable>,
 }
 
@@ -137,7 +132,7 @@ mod tests {
                 id: "boss-table".to_string(),
                 name: "Boss Table".to_string(),
                 selection: SelectionConfig::MultipleWeighted {
-                    draws: QuantityRange { min: 1, max: 3 },
+                    draws: QuantityRange { min: 1, max: 1 },
                     replacement: false,
                 },
                 outcomes: vec![
@@ -186,6 +181,12 @@ mod tests {
         let independent: SelectionConfig =
             serde_json::from_str("{\"mechanic\":\"independent_rolls\"}").unwrap();
         assert_eq!(independent, SelectionConfig::IndependentRolls);
+    }
+
+    #[test]
+    fn project_missing_collection_field_is_rejected() {
+        let parsed = serde_json::from_str::<Project>("{\"id\":\"x\",\"name\":\"X\"}");
+        assert!(parsed.is_err());
     }
 
     #[test]
