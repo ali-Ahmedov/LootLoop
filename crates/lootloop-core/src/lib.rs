@@ -11,7 +11,8 @@ pub mod validation;
 
 pub use error::{CoreError, Result};
 pub use exact::{
-    expected_item_quantity, expected_outcome_quantity, item_probability, outcome_probability,
+    expected_item_quantity, expected_item_quantity_in_attempts, expected_outcome_quantity,
+    expected_outcome_quantity_in_attempts, item_probability, outcome_probability,
     probability_item_in_attempts, probability_outcome_in_attempts,
 };
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};

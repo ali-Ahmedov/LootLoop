@@ -1,8 +1,10 @@
 use crate::error::{CoreError, Result};
 use crate::model::{Outcome, QuantityRange, RewardTable, SelectionConfig};
 use crate::selection::validate_attempt_inputs;
+use std::collections::HashMap;
 
-const MAX_EXACT_NON_TARGET_OUTCOMES: usize = 20;
+const MAX_EXACT_NON_TARGET_OUTCOMES: usize = 64;
+const MAX_EXACT_DP_STATES: f64 = 200_000.0;
 
 fn total_enabled_weight(table: &RewardTable) -> f64 {
     table
@@ -25,17 +27,33 @@ fn find_outcome<'a>(table: &'a RewardTable, outcome_id: &str) -> Result<&'a Outc
         .ok_or_else(|| CoreError::Validation(format!("unknown outcome id: {outcome_id}")))
 }
 
-fn geometric_at_least_one(q: f64, draws: &QuantityRange) -> f64 {
-    if q <= 0.0 {
+fn mean_at_least_one(draw_probability: f64, draws: &QuantityRange) -> f64 {
+    if draw_probability <= 0.0 {
         return 0.0;
     }
-    if q >= 1.0 {
+    if draw_probability >= 1.0 {
         return 1.0;
     }
-    let r = 1.0 - q;
+    let no_event_probability = 1.0 - draw_probability;
     let terms = (draws.max - draws.min + 1) as f64;
-    let sum = r.powi(draws.min as i32) * (1.0 - r.powf(terms)) / (1.0 - r);
+    let sum = no_event_probability.powf(draws.min as f64)
+        * (1.0 - no_event_probability.powf(terms))
+        / (1.0 - no_event_probability);
     1.0 - sum / terms
+}
+
+fn states_exceed_cap(n: usize, max_needed: usize) -> bool {
+    let layers = max_needed.saturating_sub(1).min(n);
+    let mut term = 1.0f64;
+    let mut sum = 1.0f64;
+    for i in 1..=layers {
+        term *= (n - i + 1) as f64 / i as f64;
+        sum += term;
+        if sum > MAX_EXACT_DP_STATES {
+            return true;
+        }
+    }
+    false
 }
 
 fn inclusion_no_replacement(
@@ -51,38 +69,43 @@ fn inclusion_no_replacement(
             "exact no-replacement inclusion unsupported for more than {MAX_EXACT_NON_TARGET_OUTCOMES} non-target outcomes"
         )));
     }
-    let total_weight: f64 = target_weight + other_weights.iter().sum::<f64>();
     let n = other_weights.len();
-    let size = 1usize << n;
-    let mut subset_sums = vec![0.0f64; size];
-    for mask in 1..size {
-        let bit = mask.trailing_zeros() as usize;
-        let prev = mask ^ (1 << bit);
-        subset_sums[mask] = subset_sums[prev] + other_weights[bit];
-    }
     let max_needed = (draws.max as usize).min(n + 1);
-    let mut dp = vec![0.0f64; size];
-    dp[0] = 1.0;
-    for mask in 0..size {
-        if dp[mask] == 0.0 {
-            continue;
-        }
-        let taken = mask.count_ones() as usize;
-        if taken >= max_needed.saturating_sub(1) {
-            continue;
-        }
-        for (j, weight) in other_weights.iter().enumerate() {
-            if mask & (1 << j) == 0 {
-                let next = mask | (1 << j);
-                dp[next] += dp[mask] * weight / (total_weight - subset_sums[mask]);
-            }
-        }
+    if states_exceed_cap(n, max_needed) {
+        return Err(CoreError::Unsupported(
+            "exact no-replacement inclusion exceeds the DP state cap for this table and draws range"
+                .to_string(),
+        ));
     }
+    let total_weight: f64 = target_weight + other_weights.iter().sum::<f64>();
+    let mask_weight = |mask: u64| -> f64 {
+        other_weights
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| (mask >> j) & 1 == 1)
+            .map(|(_, w)| *w)
+            .sum()
+    };
+    let mut dp: HashMap<u64, f64> = HashMap::new();
+    dp.insert(0, 1.0);
     let mut within = vec![0.0f64; max_needed + 1];
-    for mask in 0..size {
-        let position = mask.count_ones() as usize + 1;
-        if position <= max_needed {
-            within[position] += dp[mask] * target_weight / (total_weight - subset_sums[mask]);
+    for layer in 0..max_needed {
+        let entries: Vec<(u64, f64)> = dp
+            .iter()
+            .filter(|(mask, _)| mask.count_ones() as usize == layer)
+            .map(|(mask, prob)| (*mask, *prob))
+            .collect();
+        for (mask, prob) in entries {
+            let subset_sum = mask_weight(mask);
+            within[layer + 1] += prob * target_weight / (total_weight - subset_sum);
+            if layer + 1 < max_needed {
+                for (j, weight) in other_weights.iter().enumerate() {
+                    if (mask >> j) & 1 == 0 {
+                        *dp.entry(mask | (1u64 << j)).or_insert(0.0) +=
+                            prob * weight / (total_weight - subset_sum);
+                    }
+                }
+            }
         }
     }
     for k in 1..=max_needed {
@@ -124,7 +147,7 @@ fn outcome_probability_inner(table: &RewardTable, outcome: &Outcome) -> Result<f
         SelectionConfig::IndependentRolls => Ok(outcome.probability.unwrap_or(0.0)),
         SelectionConfig::MultipleWeighted { draws, replacement } => {
             if *replacement {
-                Ok(geometric_at_least_one(
+                Ok(mean_at_least_one(
                     outcome.weight / total_enabled_weight(table),
                     draws,
                 ))
@@ -153,7 +176,7 @@ fn expected_quantity_inner(table: &RewardTable, outcome: &Outcome) -> Result<f64
         SelectionConfig::IndependentRolls => Ok(outcome.probability.unwrap_or(0.0) * expected_qty),
         SelectionConfig::MultipleWeighted { draws, replacement } => {
             if *replacement {
-                let expected_draws = (draws.min as f64 + draws.max as f64) / 2.0;
+                let expected_draws = quantity_expectation(draws);
                 Ok(expected_draws * (outcome.weight / total_enabled_weight(table)) * expected_qty)
             } else {
                 Ok(outcome_probability_inner(table, outcome)? * expected_qty)
@@ -194,6 +217,9 @@ pub fn probability_outcome_in_attempts(
 
 pub fn item_probability(table: &RewardTable, item_id: &str) -> Result<f64> {
     validate_attempt_inputs(table)?;
+    if !table.outcomes.iter().any(|o| o.item_id == item_id) {
+        return Err(CoreError::Validation(format!("unknown item id: {item_id}")));
+    }
     let enabled: Vec<&Outcome> = table
         .outcomes
         .iter()
@@ -202,11 +228,9 @@ pub fn item_probability(table: &RewardTable, item_id: &str) -> Result<f64> {
     if enabled.is_empty() {
         return Ok(0.0);
     }
+    let item_weight: f64 = enabled.iter().map(|o| o.weight).sum();
     match &table.selection {
-        SelectionConfig::WeightedSingle => {
-            let item_weight: f64 = enabled.iter().map(|o| o.weight).sum();
-            Ok(item_weight / total_enabled_weight(table))
-        }
+        SelectionConfig::WeightedSingle => Ok(item_weight / total_enabled_weight(table)),
         SelectionConfig::IndependentRolls => {
             let none = enabled
                 .iter()
@@ -216,20 +240,18 @@ pub fn item_probability(table: &RewardTable, item_id: &str) -> Result<f64> {
         }
         SelectionConfig::MultipleWeighted { draws, replacement } => {
             if *replacement {
-                let item_weight: f64 = enabled.iter().map(|o| o.weight).sum();
-                Ok(geometric_at_least_one(
+                Ok(mean_at_least_one(
                     item_weight / total_enabled_weight(table),
                     draws,
                 ))
             } else {
-                let target_weight: f64 = enabled.iter().map(|o| o.weight).sum();
                 let others: Vec<f64> = table
                     .outcomes
                     .iter()
                     .filter(|o| o.enabled && o.weight > 0.0 && o.item_id != item_id)
                     .map(|o| o.weight)
                     .collect();
-                inclusion_no_replacement(target_weight, &others, draws)
+                inclusion_no_replacement(item_weight, &others, draws)
             }
         }
     }
@@ -243,8 +265,27 @@ pub fn probability_item_in_attempts(
     Ok(in_attempts(item_probability(table, item_id)?, attempts))
 }
 
+pub fn expected_outcome_quantity_in_attempts(
+    table: &RewardTable,
+    outcome_id: &str,
+    attempts: u64,
+) -> Result<f64> {
+    Ok(expected_outcome_quantity(table, outcome_id)? * attempts as f64)
+}
+
+pub fn expected_item_quantity_in_attempts(
+    table: &RewardTable,
+    item_id: &str,
+    attempts: u64,
+) -> Result<f64> {
+    Ok(expected_item_quantity(table, item_id)? * attempts as f64)
+}
+
 pub fn expected_item_quantity(table: &RewardTable, item_id: &str) -> Result<f64> {
     validate_attempt_inputs(table)?;
+    if !table.outcomes.iter().any(|o| o.item_id == item_id) {
+        return Err(CoreError::Validation(format!("unknown item id: {item_id}")));
+    }
     let mut total = 0.0;
     for outcome in table
         .outcomes
@@ -372,6 +413,140 @@ mod tests {
     }
 
     #[test]
+    fn replacement_range_averaging() {
+        let t = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 1, max: 2 },
+                replacement: true,
+            },
+            vec![
+                outcome("a", 1.0, None, 1, 1, true),
+                outcome("b", 1.0, None, 1, 1, true),
+            ],
+        );
+        close(outcome_probability(&t, "a").unwrap(), 0.625);
+        close(expected_outcome_quantity(&t, "a").unwrap(), 0.75);
+    }
+
+    #[test]
+    fn no_replacement_asymmetric_inclusion_and_full_draw() {
+        let t = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 2, max: 2 },
+                replacement: false,
+            },
+            vec![
+                outcome("a", 1.0, None, 1, 1, true),
+                outcome("b", 2.0, None, 1, 1, true),
+                outcome("c", 3.0, None, 1, 1, true),
+            ],
+        );
+        close(outcome_probability(&t, "a").unwrap(), 5.0 / 12.0);
+
+        let full = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 3, max: 3 },
+                replacement: false,
+            },
+            vec![
+                outcome("a", 1.0, None, 1, 1, true),
+                outcome("b", 2.0, None, 1, 1, true),
+                outcome("c", 3.0, None, 1, 1, true),
+            ],
+        );
+        close(outcome_probability(&full, "a").unwrap(), 1.0);
+    }
+
+    #[test]
+    fn inclusion_beyond_twenty_with_small_draws_and_state_cap() {
+        let mut outcomes = vec![outcome("target", 1.0, None, 1, 1, true)];
+        for i in 0..21 {
+            outcomes.push(outcome(&format!("o{i}"), 1.0, None, 1, 1, true));
+        }
+        let small_draws = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 1, max: 1 },
+                replacement: false,
+            },
+            outcomes.clone(),
+        );
+        close(
+            outcome_probability(&small_draws, "target").unwrap(),
+            1.0 / 22.0,
+        );
+
+        let mut outcomes = vec![outcome("target", 1.0, None, 1, 1, true)];
+        for i in 0..30 {
+            outcomes.push(outcome(&format!("o{i}"), 1.0, None, 1, 1, true));
+        }
+        let wide_draws = table(
+            SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 1, max: 20 },
+                replacement: false,
+            },
+            outcomes,
+        );
+        assert!(matches!(
+            outcome_probability(&wide_draws, "target"),
+            Err(CoreError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn item_multiple_mechanics_and_attempt_quantities() {
+        let gem = |id: &str, weight: f64, qty: u32| Outcome {
+            id: id.to_string(),
+            item_id: "gem".to_string(),
+            weight,
+            probability: None,
+            quantity: QuantityRange { min: qty, max: qty },
+            enabled: true,
+        };
+        let t = RewardTable {
+            id: "t".to_string(),
+            name: "T".to_string(),
+            selection: SelectionConfig::MultipleWeighted {
+                draws: QuantityRange { min: 2, max: 2 },
+                replacement: true,
+            },
+            outcomes: vec![
+                gem("a", 1.0, 2),
+                gem("b", 1.0, 4),
+                Outcome {
+                    id: "c".to_string(),
+                    item_id: "rock".to_string(),
+                    weight: 2.0,
+                    probability: None,
+                    quantity: QuantityRange { min: 1, max: 1 },
+                    enabled: true,
+                },
+            ],
+        };
+        close(item_probability(&t, "gem").unwrap(), 0.75);
+        close(expected_item_quantity(&t, "gem").unwrap(), 3.0);
+        close(
+            expected_item_quantity_in_attempts(&t, "gem", 4).unwrap(),
+            12.0,
+        );
+        close(
+            expected_outcome_quantity_in_attempts(&t, "a", 4).unwrap(),
+            4.0,
+        );
+    }
+
+    #[test]
+    fn exact_entry_rejects_invalid_table() {
+        let t = table(
+            SelectionConfig::WeightedSingle,
+            vec![outcome("a", 1.0, Some(0.5), 1, 1, true)],
+        );
+        assert!(matches!(
+            outcome_probability(&t, "a"),
+            Err(CoreError::Validation(_))
+        ));
+    }
+
+    #[test]
     fn item_level_aggregates() {
         let weighted = RewardTable {
             id: "t".to_string(),
@@ -402,11 +577,23 @@ mod tests {
                     quantity: QuantityRange { min: 1, max: 1 },
                     enabled: true,
                 },
+                Outcome {
+                    id: "d".to_string(),
+                    item_id: "disabled-gem".to_string(),
+                    weight: 5.0,
+                    probability: None,
+                    quantity: QuantityRange { min: 1, max: 1 },
+                    enabled: false,
+                },
             ],
         };
         close(item_probability(&weighted, "gem").unwrap(), 0.5);
         close(expected_item_quantity(&weighted, "gem").unwrap(), 1.5);
-        close(item_probability(&weighted, "absent").unwrap(), 0.0);
+        assert!(matches!(
+            item_probability(&weighted, "absent"),
+            Err(CoreError::Validation(_))
+        ));
+        close(item_probability(&weighted, "disabled-gem").unwrap(), 0.0);
 
         let independent = table(
             SelectionConfig::IndependentRolls,
