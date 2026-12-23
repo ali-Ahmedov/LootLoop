@@ -256,7 +256,7 @@ pub fn attempt(table: &RewardTable, rng: &mut dyn RandomSource) -> Result<Vec<Gr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::RewardTable;
+    use crate::test_support::{outcome, table};
     use std::collections::VecDeque;
 
     struct StubRng {
@@ -274,33 +274,6 @@ mod tests {
     impl RandomSource for StubRng {
         fn next_unit(&mut self) -> f64 {
             self.values.pop_front().expect("stub rng exhausted")
-        }
-    }
-
-    fn outcome(
-        id: &str,
-        weight: f64,
-        probability: Option<f64>,
-        min: u32,
-        max: u32,
-        enabled: bool,
-    ) -> Outcome {
-        Outcome {
-            id: id.to_string(),
-            item_id: format!("item-{id}"),
-            weight,
-            probability,
-            quantity: QuantityRange { min, max },
-            enabled,
-        }
-    }
-
-    fn table(selection: SelectionConfig, outcomes: Vec<Outcome>) -> RewardTable {
-        RewardTable {
-            id: "t".to_string(),
-            name: "T".to_string(),
-            selection,
-            outcomes,
         }
     }
 

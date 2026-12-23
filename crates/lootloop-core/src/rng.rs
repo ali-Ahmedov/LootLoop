@@ -1,5 +1,10 @@
 use crate::selection::RandomSource;
 
+const SPLITMIX_INCREMENT: u64 = 0x9E37_79B9_7F4A_7C15;
+const SPLITMIX_MIX_MULTIPLIER_A: u64 = 0xBF58_476D_1CE4_E5B9;
+const SPLITMIX_MIX_MULTIPLIER_B: u64 = 0x94D0_49BB_1331_11EB;
+const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
+
 #[derive(Debug, Clone)]
 pub struct SeededRng {
     state: u64,
@@ -11,24 +16,25 @@ impl SeededRng {
     }
 
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        self.state = self.state.wrapping_add(SPLITMIX_INCREMENT);
+        let mut mixed = self.state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(SPLITMIX_MIX_MULTIPLIER_A);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(SPLITMIX_MIX_MULTIPLIER_B);
+        mixed ^ (mixed >> 31)
     }
 }
 
 impl RandomSource for SeededRng {
     fn next_unit(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
+        (self.next_u64() >> 11) as f64 * (1.0 / TWO_POW_53)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Outcome, QuantityRange, RewardTable, SelectionConfig};
+    use crate::model::SelectionConfig;
+    use crate::test_support::{outcome, table};
 
     #[test]
     fn same_seed_reproduces_the_same_sequence() {
@@ -40,10 +46,31 @@ mod tests {
     }
 
     #[test]
+    fn golden_vector_seed_zero_first_output() {
+        let mut rng = SeededRng::new(0);
+        assert_eq!(rng.next_u64(), 0xE220_A839_7B1D_CDAF);
+    }
+
+    #[test]
     fn different_seeds_diverge() {
         let mut a = SeededRng::new(1);
         let mut b = SeededRng::new(2);
-        assert_ne!(a.next_u64(), b.next_u64());
+        let seq_a: Vec<u64> = (0..10).map(|_| a.next_u64()).collect();
+        let seq_b: Vec<u64> = (0..10).map(|_| b.next_u64()).collect();
+        assert_ne!(seq_a, seq_b);
+    }
+
+    #[test]
+    fn unit_buckets_are_evenly_filled_for_fixed_seed() {
+        let mut rng = SeededRng::new(7);
+        let mut buckets = [0usize; 10];
+        for _ in 0..10_000 {
+            let unit = rng.next_unit();
+            buckets[(unit * 10.0) as usize] += 1;
+        }
+        for count in buckets {
+            assert!((850..=1150).contains(&count), "bucket count {count}");
+        }
     }
 
     #[test]
@@ -65,29 +92,13 @@ mod tests {
 
     #[test]
     fn seeded_attempts_are_reproducible() {
-        let table = RewardTable {
-            id: "t".to_string(),
-            name: "T".to_string(),
-            selection: SelectionConfig::WeightedSingle,
-            outcomes: vec![
-                Outcome {
-                    id: "a".to_string(),
-                    item_id: "sword".to_string(),
-                    weight: 1.0,
-                    probability: None,
-                    quantity: QuantityRange { min: 1, max: 3 },
-                    enabled: true,
-                },
-                Outcome {
-                    id: "b".to_string(),
-                    item_id: "potion".to_string(),
-                    weight: 3.0,
-                    probability: None,
-                    quantity: QuantityRange { min: 1, max: 2 },
-                    enabled: true,
-                },
+        let table = table(
+            SelectionConfig::WeightedSingle,
+            vec![
+                outcome("a", 1.0, None, 1, 3, true),
+                outcome("b", 3.0, None, 1, 2, true),
             ],
-        };
+        );
         let mut first = SeededRng::new(99);
         let mut second = SeededRng::new(99);
         for _ in 0..20 {
@@ -96,5 +107,26 @@ mod tests {
                 crate::selection::attempt(&table, &mut second).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn attempt_frequency_tracks_weights() {
+        let table = table(
+            SelectionConfig::WeightedSingle,
+            vec![
+                outcome("a", 1.0, None, 1, 1, true),
+                outcome("b", 3.0, None, 1, 1, true),
+            ],
+        );
+        let mut rng = SeededRng::new(99);
+        let mut b_count = 0usize;
+        for _ in 0..4000 {
+            let grants = crate::selection::attempt(&table, &mut rng).unwrap();
+            if grants[0].outcome_id == "b" {
+                b_count += 1;
+            }
+        }
+        let frequency = b_count as f64 / 4000.0;
+        assert!((0.72..=0.78).contains(&frequency), "frequency {frequency}");
     }
 }

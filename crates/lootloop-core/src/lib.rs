@@ -3,6 +3,9 @@ pub mod mechanic;
 pub mod model;
 pub mod rng;
 pub mod selection;
+
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod validation;
 
 pub use error::{CoreError, Result};
