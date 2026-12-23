@@ -1,0 +1,22 @@
+# Rust
+target/
+**/target/
+
+# Node / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Tauri generated
+src-tauri/gen/
+
+# Environment & secrets
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
