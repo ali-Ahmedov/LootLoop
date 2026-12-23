@@ -1,30 +1,28 @@
 use lootloop_api::{
     ApiEnvelope, ApiError, ExactSummary, SimulationApiRequest, SimulationResult, exact_summary,
-    run_simulation,
+    project_from_value, run_simulation,
 };
-use lootloop_core::model::Project;
-
-fn parse_project(value: serde_json::Value) -> Result<Project, ApiError> {
-    serde_json::from_value(value)
-        .map_err(|e| ApiError::validation(format!("invalid project payload: {e}")))
-}
 
 #[tauri::command]
-fn run_simulation_command(
+async fn run_simulation_command(
     project: serde_json::Value,
     request: SimulationApiRequest,
 ) -> Result<ApiEnvelope<SimulationResult>, ApiError> {
-    let project = parse_project(project)?;
-    run_simulation(&project, &request)
+    let project = project_from_value(project)?;
+    tauri::async_runtime::spawn_blocking(move || run_simulation(&project, &request))
+        .await
+        .map_err(|e| ApiError::internal(format!("simulation task failed: {e}")))?
 }
 
 #[tauri::command]
-fn exact_summary_command(
+async fn exact_summary_command(
     project: serde_json::Value,
     source_id: String,
 ) -> Result<ApiEnvelope<ExactSummary>, ApiError> {
-    let project = parse_project(project)?;
-    exact_summary(&project, &source_id)
+    let project = project_from_value(project)?;
+    tauri::async_runtime::spawn_blocking(move || exact_summary(&project, &source_id))
+        .await
+        .map_err(|e| ApiError::internal(format!("exact summary task failed: {e}")))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

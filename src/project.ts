@@ -1,4 +1,12 @@
-import type { Outcome, Project, QuantityRange, SelectionConfig, Variable } from "./model";
+import type {
+  ExactSummary,
+  Outcome,
+  Project,
+  QuantityRange,
+  SelectionConfig,
+  SimulationResult,
+  Variable,
+} from "./model";
 
 export type ParseResult = { ok: true; project: Project } | { ok: false; error: string };
 
@@ -302,4 +310,145 @@ export function projectFormIssues(project: Project): string[] {
     }
   });
   return issues;
+}
+
+export type RunInputsResult =
+  { ok: true; seed: number; iterations: number } | { ok: false; error: string };
+
+export function validateRunInputs(seedText: string, iterationsText: string): RunInputsResult {
+  const seed = Number(seedText);
+  const iterations = Number(iterationsText);
+  if (seedText.trim() === "" || !Number.isSafeInteger(seed) || seed < 0) {
+    return { ok: false, error: "Seed must be a non-negative integer." };
+  }
+  if (
+    iterationsText.trim() === "" ||
+    !Number.isSafeInteger(iterations) ||
+    iterations < 1 ||
+    iterations > 4294967295
+  ) {
+    return { ok: false, error: "Iterations must be between 1 and 4294967295." };
+  }
+  return { ok: true, seed, iterations };
+}
+
+export function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error !== null && typeof error === "object" && "message" in error) {
+    const message = (error as { message: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "Simulation failed.";
+}
+
+function envelopeData(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error("response must be an object");
+  if (value.schema_version !== 1) {
+    throw new Error(`unsupported schema version: ${String(value.schema_version)}`);
+  }
+  if (!isRecord(value.data)) throw new Error("response data must be an object");
+  return value.data;
+}
+
+function finiteNumber(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${path} must be a finite number`);
+  }
+  return value;
+}
+
+function nullableNumber(value: unknown, path: string): number | null {
+  if (value === null) return null;
+  return finiteNumber(value, path);
+}
+
+export type EnvelopeResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+export function parseSimulationEnvelope(value: unknown): EnvelopeResult<SimulationResult> {
+  try {
+    const data = envelopeData(value);
+    const readStats = (entries: unknown, path: string) => {
+      if (!Array.isArray(entries)) throw new Error(`${path} must be an array`);
+      return entries.map((entry, i) => {
+        if (!isRecord(entry)) throw new Error(`${path}[${i}] must be an object`);
+        return {
+          attempts_with_grant: finiteNumber(entry.attempts_with_grant, `${path}[${i}]`),
+          total_quantity: finiteNumber(entry.total_quantity, `${path}[${i}]`),
+          observed_probability: finiteNumber(entry.observed_probability, `${path}[${i}]`),
+          observed_expected_quantity: finiteNumber(
+            entry.observed_expected_quantity,
+            `${path}[${i}]`,
+          ),
+        };
+      });
+    };
+    const outcomes = readStats(data.outcomes, "outcomes").map((stats, i) => {
+      const raw = (data.outcomes as unknown[])[i] as Record<string, unknown>;
+      return {
+        outcome_id: reqString(raw, "outcome_id", `outcomes[${i}]`),
+        item_id: reqString(raw, "item_id", `outcomes[${i}]`),
+        ...stats,
+      };
+    });
+    const items = readStats(data.items, "items").map((stats, i) => {
+      const raw = (data.items as unknown[])[i] as Record<string, unknown>;
+      return { item_id: reqString(raw, "item_id", `items[${i}]`), ...stats };
+    });
+    return {
+      ok: true,
+      data: {
+        seed: finiteNumber(data.seed, "seed"),
+        iterations: finiteNumber(data.iterations, "iterations"),
+        total_grants: finiteNumber(data.total_grants, "total_grants"),
+        outcomes,
+        items,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid simulation response.",
+    };
+  }
+}
+
+export function parseExactEnvelope(value: unknown): EnvelopeResult<ExactSummary> {
+  try {
+    const data = envelopeData(value);
+    if (!Array.isArray(data.outcomes) || !Array.isArray(data.items)) {
+      throw new Error("exact summary outcomes/items must be arrays");
+    }
+    return {
+      ok: true,
+      data: {
+        outcomes: data.outcomes.map((entry, i) => {
+          if (!isRecord(entry)) throw new Error(`outcomes[${i}] must be an object`);
+          return {
+            outcome_id: reqString(entry, "outcome_id", `outcomes[${i}]`),
+            probability: nullableNumber(entry.probability, `outcomes[${i}].probability`),
+            expected_quantity: nullableNumber(
+              entry.expected_quantity,
+              `outcomes[${i}].expected_quantity`,
+            ),
+          };
+        }),
+        items: data.items.map((entry, i) => {
+          if (!isRecord(entry)) throw new Error(`items[${i}] must be an object`);
+          return {
+            item_id: reqString(entry, "item_id", `items[${i}]`),
+            probability: nullableNumber(entry.probability, `items[${i}].probability`),
+            expected_quantity: nullableNumber(
+              entry.expected_quantity,
+              `items[${i}].expected_quantity`,
+            ),
+          };
+        }),
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid exact summary response.",
+    };
+  }
 }

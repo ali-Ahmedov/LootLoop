@@ -16,6 +16,11 @@ pub struct SimulationApiRequest {
     pub iterations: u32,
 }
 
+pub fn project_from_value(value: serde_json::Value) -> Result<Project, ApiError> {
+    serde_json::from_value(value)
+        .map_err(|e| ApiError::validation(format!("invalid project payload: {e}")))
+}
+
 pub fn run_simulation(
     project: &Project,
     request: &SimulationApiRequest,
@@ -49,7 +54,7 @@ pub struct ExactSummary {
     pub items: Vec<ExactItemSummary>,
 }
 
-fn exact_value(result: Result<f64, CoreError>) -> Result<Option<f64>, ApiError> {
+fn exact_value_or_none(result: Result<f64, CoreError>) -> Result<Option<f64>, ApiError> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(CoreError::Unsupported(_)) => Ok(None),
@@ -78,8 +83,8 @@ pub fn exact_summary(
     for outcome in &table.outcomes {
         outcomes.push(ExactOutcomeSummary {
             outcome_id: outcome.id.clone(),
-            probability: exact_value(outcome_probability(table, &outcome.id))?,
-            expected_quantity: exact_value(expected_outcome_quantity(table, &outcome.id))?,
+            probability: exact_value_or_none(outcome_probability(table, &outcome.id))?,
+            expected_quantity: exact_value_or_none(expected_outcome_quantity(table, &outcome.id))?,
         });
     }
     let mut item_ids: Vec<String> = Vec::new();
@@ -91,8 +96,8 @@ pub fn exact_summary(
     let mut items = Vec::new();
     for item_id in item_ids {
         items.push(ExactItemSummary {
-            probability: exact_value(item_probability(table, &item_id))?,
-            expected_quantity: exact_value(expected_item_quantity(table, &item_id))?,
+            probability: exact_value_or_none(item_probability(table, &item_id))?,
+            expected_quantity: exact_value_or_none(expected_item_quantity(table, &item_id))?,
             item_id,
         });
     }
@@ -176,6 +181,22 @@ mod tests {
     fn exact_summary_unknown_source_is_validation_error() {
         let project = sample_project();
         let err = exact_summary(&project, "missing").unwrap_err();
+        assert_eq!(err.code, ApiErrorCode::Validation);
+    }
+
+    #[test]
+    fn exact_summary_round_trips_through_json() {
+        let project = sample_project();
+        let envelope = exact_summary(&project, "src").unwrap();
+        let json = serde_json::to_string(&envelope).unwrap();
+        assert!(json.contains("\"schema_version\":1"));
+        let back = ApiEnvelope::<ExactSummary>::from_json_str(&json).unwrap();
+        assert_eq!(back, envelope);
+    }
+
+    #[test]
+    fn project_from_value_rejects_garbage() {
+        let err = project_from_value(serde_json::json!({"id": 1})).unwrap_err();
         assert_eq!(err.code, ApiErrorCode::Validation);
     }
 

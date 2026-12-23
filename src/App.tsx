@@ -1,17 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./App.css";
 import {
   emptyProject,
   nextId,
-  type ApiEnvelope,
   type ExactSummary,
   type Outcome,
   type Project,
   type SelectionConfig,
   type SimulationResult,
 } from "./model";
-import { parseProjectJson, projectFormIssues } from "./project";
+import {
+  errorText,
+  parseExactEnvelope,
+  parseProjectJson,
+  parseSimulationEnvelope,
+  projectFormIssues,
+  validateRunInputs,
+} from "./project";
 
 type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare";
 
@@ -86,8 +92,22 @@ function App() {
   const [running, setRunning] = useState(false);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [exactResult, setExactResult] = useState<ExactSummary | null>(null);
+  const [runLabel, setRunLabel] = useState<string | null>(null);
+  const projectRef = useRef<Project | null>(null);
+
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
+
+  useEffect(() => {
+    setSimResult(null);
+    setExactResult(null);
+    setRunLabel(null);
+  }, [project]);
   const active = SECTIONS.find((section) => section.id === activeId)!;
   const activeTable = project?.reward_tables.find((t) => t.id === activeTableId) ?? null;
+  const simSource =
+    project?.reward_sources.find((s) => s.id === simSourceId) ?? project?.reward_sources[0];
   const formIssues = project === null ? [] : projectFormIssues(project);
 
   const showError = (text: string) => setNotice({ kind: "error", text });
@@ -111,45 +131,47 @@ function App() {
     return value;
   }
 
-  function errorText(error: unknown): string {
-    if (typeof error === "string") return error;
-    if (error !== null && typeof error === "object" && "message" in error) {
-      const message = (error as { message: unknown }).message;
-      if (typeof message === "string") return message;
-    }
-    return "Simulation failed.";
-  }
-
   async function runSimulation() {
     if (project === null) return;
-    const source =
-      project.reward_sources.find((s) => s.id === simSourceId) ?? project.reward_sources[0];
+    const source = simSource;
     if (!source) {
       showError("Add a reward source first.");
       return;
     }
-    const seed = Number(seedText);
-    const iterations = Number(iterationsText);
-    if (!Number.isSafeInteger(seed) || seed < 0) {
-      showError("Seed must be a non-negative integer.");
+    const validated = validateRunInputs(seedText, iterationsText);
+    if (!validated.ok) {
+      showError(validated.error);
       return;
     }
-    if (!Number.isSafeInteger(iterations) || iterations < 1) {
-      showError("Iterations must be at least 1.");
-      return;
-    }
+    const { seed, iterations } = validated;
+    const snapshot = project;
     setRunning(true);
     try {
-      const exact = await invoke<ApiEnvelope<ExactSummary>>("exact_summary_command", {
-        project,
+      const exactRaw = await invoke<unknown>("exact_summary_command", {
+        project: snapshot,
         sourceId: source.id,
       });
-      setExactResult(exact.data);
-      const envelope = await invoke<ApiEnvelope<SimulationResult>>("run_simulation_command", {
-        project,
+      const simRaw = await invoke<unknown>("run_simulation_command", {
+        project: snapshot,
         request: { source_id: source.id, seed, iterations },
       });
-      setSimResult(envelope.data);
+      if (projectRef.current !== snapshot) {
+        showError("Project changed during the run — results discarded.");
+        return;
+      }
+      const exact = parseExactEnvelope(exactRaw);
+      if (!exact.ok) {
+        showError(`Invalid exact response: ${exact.error}`);
+        return;
+      }
+      const simulation = parseSimulationEnvelope(simRaw);
+      if (!simulation.ok) {
+        showError(`Invalid simulation response: ${simulation.error}`);
+        return;
+      }
+      setExactResult(exact.data);
+      setSimResult(simulation.data);
+      setRunLabel(source.name);
       showInfo(`Simulation complete: ${iterations} attempts (estimates).`);
     } catch (error) {
       showError(errorText(error));
@@ -407,8 +429,6 @@ function App() {
 
   function renderSimulate() {
     if (project === null) return null;
-    const source =
-      project.reward_sources.find((s) => s.id === simSourceId) ?? project.reward_sources[0];
     const percent = (v: number | null) => (v === null ? "unsupported" : `${(v * 100).toFixed(1)}%`);
     const quantity = (v: number | null) => (v === null ? "unsupported" : v.toFixed(4));
     return (
@@ -421,7 +441,8 @@ function App() {
             <label>
               Reward source
               <select
-                value={source.id}
+                disabled={running}
+                value={simSource?.id ?? ""}
                 onChange={(e) => {
                   setSimSourceId(e.target.value);
                   setSimResult(null);
@@ -437,11 +458,19 @@ function App() {
             </label>
             <label>
               Seed
-              <input value={seedText} onChange={(e) => setSeedText(e.target.value)} />
+              <input
+                disabled={running}
+                value={seedText}
+                onChange={(e) => setSeedText(e.target.value)}
+              />
             </label>
             <label>
               Iterations
-              <input value={iterationsText} onChange={(e) => setIterationsText(e.target.value)} />
+              <input
+                disabled={running}
+                value={iterationsText}
+                onChange={(e) => setIterationsText(e.target.value)}
+              />
             </label>
             <button type="button" disabled={running} onClick={() => void runSimulation()}>
               {running ? "Running…" : "Run simulation"}
@@ -455,6 +484,9 @@ function App() {
               Seed {simResult.seed} · {simResult.iterations} iterations · {simResult.total_grants}{" "}
               grants. Frequencies are estimates, not exact probabilities.
             </p>
+            {runLabel !== null && (
+              <p className="muted">Source: {runLabel} (snapshot at run time)</p>
+            )}
             <h3>Outcomes</h3>
             <ul className="list">
               {simResult.outcomes.map((o) => (

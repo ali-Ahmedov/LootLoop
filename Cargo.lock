@@ -1819,7 +1819,6 @@ name = "lootloop"
 version = "0.1.0"
 dependencies = [
  "lootloop-api",
- "lootloop-core",
  "serde",
  "serde_json",
  "tauri",

@@ -7,7 +7,7 @@ pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
-    exact_summary, run_simulation,
+    exact_summary, project_from_value, run_simulation,
 };
 pub use version::{
     CURRENT_SCHEMA_VERSION, MAX_SUPPORTED_SCHEMA_VERSION, MIN_SUPPORTED_SCHEMA_VERSION,
