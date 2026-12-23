@@ -1,0 +1,305 @@
+import type { Outcome, Project, QuantityRange, SelectionConfig, Variable } from "./model";
+
+export type ParseResult = { ok: true; project: Project } | { ok: false; error: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function reqString(record: Record<string, unknown>, key: string, path: string): string {
+  const value = record[key];
+  if (typeof value !== "string") {
+    throw new Error(`${path}.${key} must be a string`);
+  }
+  return value;
+}
+
+function optString(record: Record<string, unknown>, key: string, path: string): string | undefined {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    throw new Error(`${path}.${key} must be a string`);
+  }
+  return value;
+}
+
+function reqNumber(record: Record<string, unknown>, key: string, path: string): number {
+  const value = record[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${path}.${key} must be a finite number`);
+  }
+  return value;
+}
+
+function reqInteger(record: Record<string, unknown>, key: string, path: string): number {
+  const value = reqNumber(record, key, path);
+  if (!Number.isInteger(value)) {
+    throw new Error(`${path}.${key} must be an integer`);
+  }
+  return value;
+}
+
+function reqArray(record: Record<string, unknown>, key: string, path: string): unknown[] {
+  const value = record[key];
+  if (!Array.isArray(value)) {
+    throw new Error(`${path}.${key} must be an array`);
+  }
+  return value;
+}
+
+function parseQuantityRange(value: unknown, path: string): QuantityRange {
+  if (!isRecord(value)) throw new Error(`${path} must be an object`);
+  return {
+    min: reqInteger(value, "min", path),
+    max: reqInteger(value, "max", path),
+  };
+}
+
+function parseSelection(value: unknown, path: string): SelectionConfig {
+  if (!isRecord(value)) throw new Error(`${path} must be an object`);
+  const mechanic = reqString(value, "mechanic", path);
+  if (mechanic === "weighted_single") return { mechanic };
+  if (mechanic === "independent_rolls") return { mechanic };
+  if (mechanic === "multiple_weighted") {
+    return {
+      mechanic,
+      draws: parseQuantityRange(value.draws, `${path}.draws`),
+      replacement: reqBoolean(value, "replacement", path),
+    };
+  }
+  throw new Error(`${path}.mechanic is unsupported: ${mechanic}`);
+}
+
+function reqBoolean(record: Record<string, unknown>, key: string, path: string): boolean {
+  const value = record[key];
+  if (typeof value !== "boolean") {
+    throw new Error(`${path}.${key} must be a boolean`);
+  }
+  return value;
+}
+
+function parseOutcome(value: unknown, path: string): Outcome {
+  if (!isRecord(value)) throw new Error(`${path} must be an object`);
+  const outcome: Outcome = {
+    id: reqString(value, "id", path),
+    item_id: reqString(value, "item_id", path),
+    weight: reqNumber(value, "weight", path),
+    quantity: parseQuantityRange(value.quantity, `${path}.quantity`),
+    enabled: value.enabled === undefined ? true : reqBoolean(value, "enabled", path),
+  };
+  if (value.probability !== undefined) {
+    outcome.probability = reqNumber(value, "probability", path);
+  }
+  return outcome;
+}
+
+function parseVariable(value: unknown, path: string): Variable {
+  if (!isRecord(value)) throw new Error(`${path} must be an object`);
+  if (!isRecord(value.value)) throw new Error(`${path}.value must be an object`);
+  const kind = reqString(value.value, "kind", `${path}.value`);
+  if (kind === "numeric") {
+    return {
+      id: reqString(value, "id", path),
+      name: reqString(value, "name", path),
+      value: { kind, value: reqNumber(value.value, "value", `${path}.value`) },
+    };
+  }
+  if (kind === "tag") {
+    return {
+      id: reqString(value, "id", path),
+      name: reqString(value, "name", path),
+      value: { kind, value: reqString(value.value, "value", `${path}.value`) },
+    };
+  }
+  throw new Error(`${path}.value.kind is unsupported: ${kind}`);
+}
+
+export function parseProjectJson(text: string): ParseResult {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed)) {
+      return { ok: false, error: "Project file must contain a JSON object." };
+    }
+    const project: Project = {
+      id: reqString(parsed, "id", "project"),
+      name: reqString(parsed, "name", "project"),
+      items: reqArray(parsed, "items", "project").map((entry, i) => {
+        if (!isRecord(entry)) throw new Error(`project.items[${i}] must be an object`);
+        const categoryId = optString(entry, "category_id", `project.items[${i}]`);
+        return {
+          id: reqString(entry, "id", `project.items[${i}]`),
+          name: reqString(entry, "name", `project.items[${i}]`),
+          ...(categoryId === undefined ? {} : { category_id: categoryId }),
+        };
+      }),
+      categories: reqArray(parsed, "categories", "project").map((entry, i) => {
+        if (!isRecord(entry)) throw new Error(`project.categories[${i}] must be an object`);
+        return {
+          id: reqString(entry, "id", `project.categories[${i}]`),
+          name: reqString(entry, "name", `project.categories[${i}]`),
+        };
+      }),
+      variables: reqArray(parsed, "variables", "project").map((entry, i) =>
+        parseVariable(entry, `project.variables[${i}]`),
+      ),
+      reward_sources: reqArray(parsed, "reward_sources", "project").map((entry, i) => {
+        if (!isRecord(entry)) {
+          throw new Error(`project.reward_sources[${i}] must be an object`);
+        }
+        return {
+          id: reqString(entry, "id", `project.reward_sources[${i}]`),
+          name: reqString(entry, "name", `project.reward_sources[${i}]`),
+          table_id: reqString(entry, "table_id", `project.reward_sources[${i}]`),
+        };
+      }),
+      reward_tables: reqArray(parsed, "reward_tables", "project").map((entry, i) => {
+        if (!isRecord(entry)) {
+          throw new Error(`project.reward_tables[${i}] must be an object`);
+        }
+        return {
+          id: reqString(entry, "id", `project.reward_tables[${i}]`),
+          name: reqString(entry, "name", `project.reward_tables[${i}]`),
+          selection: parseSelection(entry.selection, `project.reward_tables[${i}].selection`),
+          outcomes: reqArray(entry, "outcomes", `project.reward_tables[${i}]`).map((outcome, j) =>
+            parseOutcome(outcome, `project.reward_tables[${i}].outcomes[${j}]`),
+          ),
+        };
+      }),
+    };
+    return { ok: true, project };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid project file.",
+    };
+  }
+}
+
+function duplicateIssues(issues: string[], label: string, ids: string[]): void {
+  const seen = new Set<string>();
+  ids.forEach((id, i) => {
+    if (id.trim() === "") issues.push(`${label}[${i}].id must not be empty`);
+    else if (seen.has(id)) issues.push(`${label}[${i}].id duplicates an earlier id`);
+    seen.add(id);
+  });
+}
+
+function rangeIssue(range: QuantityRange): string | null {
+  if (!Number.isInteger(range.min) || !Number.isInteger(range.max)) {
+    return "quantity range bounds must be integers";
+  }
+  if (range.min < 1 || range.min > range.max) {
+    return `invalid quantity range ${range.min}..=${range.max}`;
+  }
+  return null;
+}
+
+export function projectFormIssues(project: Project): string[] {
+  const issues: string[] = [];
+  if (project.name.trim() === "") issues.push("project name must not be empty");
+  duplicateIssues(
+    issues,
+    "items",
+    project.items.map((i) => i.id),
+  );
+  duplicateIssues(
+    issues,
+    "categories",
+    project.categories.map((c) => c.id),
+  );
+  duplicateIssues(
+    issues,
+    "variables",
+    project.variables.map((v) => v.id),
+  );
+  duplicateIssues(
+    issues,
+    "reward_sources",
+    project.reward_sources.map((s) => s.id),
+  );
+  duplicateIssues(
+    issues,
+    "reward_tables",
+    project.reward_tables.map((t) => t.id),
+  );
+
+  const categoryIds = new Set(project.categories.map((c) => c.id));
+  const itemIds = new Set(project.items.map((i) => i.id));
+  const tableIds = new Set(project.reward_tables.map((t) => t.id));
+
+  project.items.forEach((item, i) => {
+    if (item.name.trim() === "") issues.push(`items[${i}].name must not be empty`);
+    if (item.category_id !== undefined && !categoryIds.has(item.category_id)) {
+      issues.push(`items[${i}].category_id references unknown category ${item.category_id}`);
+    }
+  });
+  project.categories.forEach((category, i) => {
+    if (category.name.trim() === "") issues.push(`categories[${i}].name must not be empty`);
+  });
+  project.variables.forEach((variable, i) => {
+    if (variable.name.trim() === "") issues.push(`variables[${i}].name must not be empty`);
+    if (variable.value.kind === "numeric" && !Number.isFinite(variable.value.value)) {
+      issues.push(`variables[${i}].value must be finite`);
+    }
+  });
+  project.reward_sources.forEach((source, i) => {
+    if (source.name.trim() === "") issues.push(`reward_sources[${i}].name must not be empty`);
+    if (!tableIds.has(source.table_id)) {
+      issues.push(`reward_sources[${i}].table_id references unknown table ${source.table_id}`);
+    }
+  });
+
+  project.reward_tables.forEach((table, ti) => {
+    const base = `reward_tables[${ti}]`;
+    if (table.name.trim() === "") issues.push(`${base}.name must not be empty`);
+    if (table.outcomes.length === 0) issues.push(`${base}.outcomes must not be empty`);
+    duplicateIssues(
+      issues,
+      `${base}.outcomes`,
+      table.outcomes.map((o) => o.id),
+    );
+    const independent = table.selection.mechanic === "independent_rolls";
+    table.outcomes.forEach((outcome, oi) => {
+      const at = `${base}.outcomes[${oi}]`;
+      if (!itemIds.has(outcome.item_id)) {
+        issues.push(`${at}.item_id references unknown item ${outcome.item_id}`);
+      }
+      if (!Number.isFinite(outcome.weight) || outcome.weight < 0) {
+        issues.push(`${at}.weight must be finite and at least 0`);
+      }
+      const quantityIssue = rangeIssue(outcome.quantity);
+      if (quantityIssue !== null) issues.push(`${at}.quantity: ${quantityIssue}`);
+      if (independent) {
+        if (
+          outcome.probability === undefined ||
+          !Number.isFinite(outcome.probability) ||
+          outcome.probability < 0 ||
+          outcome.probability > 1
+        ) {
+          issues.push(`${at}.probability must be in [0, 1] for independent rolls`);
+        }
+      } else if (outcome.probability !== undefined) {
+        issues.push(`${at}.probability is not allowed under a weighted mechanic`);
+      }
+    });
+    if (table.selection.mechanic !== "independent_rolls") {
+      const total = table.outcomes.filter((o) => o.enabled).reduce((sum, o) => sum + o.weight, 0);
+      if (!Number.isFinite(total) || total <= 0) {
+        issues.push(`${base}.outcomes enabled weights must sum to a positive total`);
+      }
+    }
+    if (table.selection.mechanic === "multiple_weighted") {
+      const drawsIssue = rangeIssue(table.selection.draws);
+      if (drawsIssue !== null) issues.push(`${base}.selection.draws: ${drawsIssue}`);
+      if (!table.selection.replacement) {
+        const distinct = table.outcomes.filter((o) => o.enabled && o.weight > 0).length;
+        if (table.selection.draws.max > distinct) {
+          issues.push(
+            `${base}.selection.draws.max exceeds distinct selectable outcomes (${distinct})`,
+          );
+        }
+      }
+    }
+  });
+  return issues;
+}

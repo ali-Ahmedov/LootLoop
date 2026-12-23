@@ -287,3 +287,34 @@ select {
   width: auto !important;
   margin-top: 0 !important;
 }
+
+.form-issues {
+  border: 1px solid var(--ink);
+  border-left: 4px solid var(--ink);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  max-width: 640px;
+}
+
+.form-issues ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.import-label {
+  position: relative;
+}
+
+.import-label input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.import-label:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}

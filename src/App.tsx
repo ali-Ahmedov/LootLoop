@@ -1,6 +1,7 @@
 import { useState } from "react";
 import "./App.css";
 import { emptyProject, nextId, type Outcome, type Project, type SelectionConfig } from "./model";
+import { parseProjectJson, projectFormIssues } from "./project";
 
 type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare";
 
@@ -64,15 +65,51 @@ function App() {
   const [itemName, setItemName] = useState("");
   const [itemCategoryId, setItemCategoryId] = useState("");
   const [tableName, setTableName] = useState("");
+  const [variableName, setVariableName] = useState("");
+  const [variableKind, setVariableKind] = useState<"numeric" | "tag">("numeric");
+  const [variableValue, setVariableValue] = useState("");
+  const [sourceName, setSourceName] = useState("");
+  const [sourceTableId, setSourceTableId] = useState("");
   const active = SECTIONS.find((section) => section.id === activeId)!;
   const activeTable = project?.reward_tables.find((t) => t.id === activeTableId) ?? null;
+  const formIssues = project === null ? [] : projectFormIssues(project);
 
   const showError = (text: string) => setNotice({ kind: "error", text });
   const showInfo = (text: string) => setNotice({ kind: "info", text });
 
+  function readName(value: string, label: string): string | null {
+    const name = value.trim();
+    if (name === "") {
+      showError(`${label} name must not be empty.`);
+      return null;
+    }
+    return name;
+  }
+
+  function numberValue(raw: string, label: string): number {
+    const value = Number(raw);
+    if (raw.trim() === "" || !Number.isFinite(value)) {
+      showError(`Invalid ${label} value.`);
+      return 0;
+    }
+    return value;
+  }
+
+  function resetDrafts() {
+    setCategoryName("");
+    setItemName("");
+    setItemCategoryId("");
+    setTableName("");
+    setVariableName("");
+    setVariableValue("");
+    setSourceName("");
+    setSourceTableId("");
+  }
+
   function createProject() {
     setProject(emptyProject());
     setActiveTableId(null);
+    resetDrafts();
     showInfo("Project created locally. Export JSON to save a copy.");
   }
 
@@ -90,11 +127,8 @@ function App() {
 
   function addCategory() {
     if (project === null) return;
-    const name = categoryName.trim();
-    if (name === "") {
-      showError("Category name must not be empty.");
-      return;
-    }
+    const name = readName(categoryName, "Category");
+    if (name === null) return;
     const id = nextId(
       "cat",
       project.categories.map((c) => c.id),
@@ -103,13 +137,21 @@ function App() {
     setCategoryName("");
   }
 
+  function removeCategory(categoryId: string) {
+    if (project === null) return;
+    setProject({
+      ...project,
+      categories: project.categories.filter((c) => c.id !== categoryId),
+      items: project.items.map((i) =>
+        i.category_id === categoryId ? { id: i.id, name: i.name } : i,
+      ),
+    });
+  }
+
   function addItem() {
     if (project === null) return;
-    const name = itemName.trim();
-    if (name === "") {
-      showError("Item name must not be empty.");
-      return;
-    }
+    const name = readName(itemName, "Item");
+    if (name === null) return;
     const id = nextId(
       "item",
       project.items.map((i) => i.id),
@@ -124,13 +166,46 @@ function App() {
     setItemName("");
   }
 
-  function addTable() {
+  function addVariable() {
     if (project === null) return;
-    const name = tableName.trim();
-    if (name === "") {
-      showError("Table name must not be empty.");
+    const name = readName(variableName, "Variable");
+    if (name === null) return;
+    const id = nextId(
+      "var",
+      project.variables.map((v) => v.id),
+    );
+    const value =
+      variableKind === "numeric"
+        ? { kind: "numeric" as const, value: numberValue(variableValue, "numeric variable") }
+        : { kind: "tag" as const, value: variableValue };
+    setProject({ ...project, variables: [...project.variables, { id, name, value }] });
+    setVariableName("");
+    setVariableValue("");
+  }
+
+  function addSource() {
+    if (project === null) return;
+    const name = readName(sourceName, "Reward source");
+    if (name === null) return;
+    if (sourceTableId === "") {
+      showError("Choose a reward table for the source.");
       return;
     }
+    const id = nextId(
+      "source",
+      project.reward_sources.map((s) => s.id),
+    );
+    setProject({
+      ...project,
+      reward_sources: [...project.reward_sources, { id, name, table_id: sourceTableId }],
+    });
+    setSourceName("");
+  }
+
+  function addTable() {
+    if (project === null) return;
+    const name = readName(tableName, "Table");
+    if (name === null) return;
     const id = nextId(
       "table",
       project.reward_tables.map((t) => t.id),
@@ -144,6 +219,20 @@ function App() {
     });
     setActiveTableId(id);
     setTableName("");
+    setSourceTableId((current) => (current === "" ? id : current));
+  }
+
+  function deleteActiveTable() {
+    if (project === null || activeTable === null) return;
+    if (project.reward_sources.some((s) => s.table_id === activeTable.id)) {
+      showError("A reward source still references this table. Remove the source first.");
+      return;
+    }
+    setProject({
+      ...project,
+      reward_tables: project.reward_tables.filter((t) => t.id !== activeTable.id),
+    });
+    setActiveTableId(null);
   }
 
   function updateActiveTable(patch: Partial<Project["reward_tables"][number]>) {
@@ -157,17 +246,7 @@ function App() {
   }
 
   function setSelection(selection: SelectionConfig) {
-    if (project === null || activeTable === null) return;
-    const outcomes = activeTable.outcomes.map((o) => {
-      const next = { ...o };
-      if (selection.mechanic === "independent_rolls") {
-        if (next.probability === undefined) next.probability = 0.5;
-      } else {
-        delete next.probability;
-      }
-      return next;
-    });
-    updateActiveTable({ selection, outcomes });
+    updateActiveTable({ selection });
   }
 
   function addOutcome() {
@@ -187,9 +266,6 @@ function App() {
       quantity: { min: 1, max: 1 },
       enabled: true,
     };
-    if (activeTable.selection.mechanic === "independent_rolls") {
-      outcome.probability = 0.5;
-    }
     updateActiveTable({ outcomes: [...activeTable.outcomes, outcome] });
   }
 
@@ -216,46 +292,45 @@ function App() {
   }
 
   async function importProject(file: File) {
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      if (parsed === null || typeof parsed !== "object") {
-        throw new Error("not a project object");
-      }
-      const candidate = parsed as Project;
-      if (
-        typeof candidate.id !== "string" ||
-        typeof candidate.name !== "string" ||
-        !Array.isArray(candidate.items) ||
-        !Array.isArray(candidate.reward_tables)
-      ) {
-        throw new Error("missing project fields");
-      }
-      const normalized: Project = {
-        id: candidate.id,
-        name: candidate.name,
-        items: Array.isArray(candidate.items) ? candidate.items : [],
-        categories: Array.isArray(candidate.categories) ? candidate.categories : [],
-        variables: Array.isArray(candidate.variables) ? candidate.variables : [],
-        reward_sources: Array.isArray(candidate.reward_sources) ? candidate.reward_sources : [],
-        reward_tables: candidate.reward_tables,
-      };
-      setProject(normalized);
-      setActiveTableId(normalized.reward_tables[0]?.id ?? null);
-      showInfo("Project imported.");
-    } catch {
-      showError("Could not import that file as a LootLoop project.");
+    const hasWork =
+      project !== null &&
+      (project.items.length > 0 ||
+        project.reward_tables.length > 0 ||
+        project.categories.length > 0 ||
+        project.reward_sources.length > 0);
+    if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
+      return;
     }
+    const result = parseProjectJson(await file.text());
+    if (!result.ok) {
+      showError(`Could not import that file: ${result.error}`);
+      return;
+    }
+    setProject(result.project);
+    setActiveTableId(result.project.reward_tables[0]?.id ?? null);
+    resetDrafts();
+    showInfo("Project imported.");
   }
 
-  function numberValue(raw: string): number {
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : 0;
+  function renderFormIssues() {
+    if (formIssues.length === 0) return null;
+    return (
+      <div className="form-issues" role="alert">
+        <strong>Fix before simulation:</strong>
+        <ul>
+          {formIssues.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+      </div>
+    );
   }
 
   function renderProjects() {
     if (project === null) return null;
     return (
       <div>
+        {renderFormIssues()}
         <div className="field">
           <label htmlFor="project-name">Project name</label>
           <input
@@ -273,7 +348,6 @@ function App() {
             <input
               type="file"
               accept=".json,application/json"
-              hidden
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void importProject(file);
@@ -286,13 +360,25 @@ function App() {
         {project.categories.length === 0 ? (
           <p className="muted">No categories yet.</p>
         ) : (
-          <ul className="list">
-            {project.categories.map((c) => (
-              <li key={c.id}>
-                {c.name} <span className="muted">({c.id})</span>
-              </li>
-            ))}
-          </ul>
+          project.categories.map((category) => (
+            <div className="outcome-row" key={category.id}>
+              <input
+                aria-label={`Category ${category.id} name`}
+                value={category.name}
+                onChange={(e) =>
+                  setProject({
+                    ...project,
+                    categories: project.categories.map((c) =>
+                      c.id === category.id ? { ...c, name: e.target.value } : c,
+                    ),
+                  })
+                }
+              />
+              <button type="button" onClick={() => removeCategory(category.id)}>
+                Remove
+              </button>
+            </div>
+          ))
         )}
         <div className="editor-form">
           <label>
@@ -307,13 +393,55 @@ function App() {
         {project.items.length === 0 ? (
           <p className="muted">No items yet.</p>
         ) : (
-          <ul className="list">
-            {project.items.map((i) => (
-              <li key={i.id}>
-                {i.name} <span className="muted">({i.id})</span>
-              </li>
-            ))}
-          </ul>
+          project.items.map((item) => (
+            <div className="outcome-row" key={item.id}>
+              <input
+                aria-label={`Item ${item.id} name`}
+                value={item.name}
+                onChange={(e) =>
+                  setProject({
+                    ...project,
+                    items: project.items.map((i) =>
+                      i.id === item.id ? { ...i, name: e.target.value } : i,
+                    ),
+                  })
+                }
+              />
+              <label>
+                Category
+                <select
+                  value={item.category_id ?? ""}
+                  onChange={(e) =>
+                    setProject({
+                      ...project,
+                      items: project.items.map((i) => {
+                        if (i.id !== item.id) return i;
+                        const next = { id: i.id, name: i.name };
+                        return e.target.value === ""
+                          ? next
+                          : { ...next, category_id: e.target.value };
+                      }),
+                    })
+                  }
+                >
+                  <option value="">None</option>
+                  {project.categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setProject({ ...project, items: project.items.filter((i) => i.id !== item.id) })
+                }
+              >
+                Remove
+              </button>
+            </div>
+          ))
         )}
         <div className="editor-form">
           <label>
@@ -335,6 +463,96 @@ function App() {
             Add item
           </button>
         </div>
+        <h2>Variables</h2>
+        {project.variables.length === 0 ? (
+          <p className="muted">No variables yet.</p>
+        ) : (
+          <ul className="list">
+            {project.variables.map((v) => (
+              <li key={v.id}>
+                {v.name}: {String(v.value.value)}{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProject({
+                      ...project,
+                      variables: project.variables.filter((x) => x.id !== v.id),
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="editor-form">
+          <label>
+            New variable name
+            <input value={variableName} onChange={(e) => setVariableName(e.target.value)} />
+          </label>
+          <label>
+            Kind
+            <select
+              value={variableKind}
+              onChange={(e) => setVariableKind(e.target.value as "numeric" | "tag")}
+            >
+              <option value="numeric">Numeric</option>
+              <option value="tag">Tag</option>
+            </select>
+          </label>
+          <label>
+            Value
+            <input value={variableValue} onChange={(e) => setVariableValue(e.target.value)} />
+          </label>
+          <button type="button" onClick={addVariable}>
+            Add variable
+          </button>
+        </div>
+        <h2>Reward sources</h2>
+        {project.reward_sources.length === 0 ? (
+          <p className="muted">No reward sources yet.</p>
+        ) : (
+          <ul className="list">
+            {project.reward_sources.map((s) => (
+              <li key={s.id}>
+                {s.name} →{" "}
+                {project.reward_tables.find((t) => t.id === s.table_id)?.name ?? s.table_id}{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProject({
+                      ...project,
+                      reward_sources: project.reward_sources.filter((x) => x.id !== s.id),
+                    })
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="editor-form">
+          <label>
+            New source name
+            <input value={sourceName} onChange={(e) => setSourceName(e.target.value)} />
+          </label>
+          <label>
+            Table
+            <select value={sourceTableId} onChange={(e) => setSourceTableId(e.target.value)}>
+              <option value="">Choose a table</option>
+              {project.reward_tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={addSource}>
+            Add source
+          </button>
+        </div>
       </div>
     );
   }
@@ -343,6 +561,7 @@ function App() {
     if (project === null) return null;
     return (
       <div>
+        {renderFormIssues()}
         <div className="editor-form">
           <label>
             New table name
@@ -353,7 +572,7 @@ function App() {
           </button>
         </div>
         {project.reward_tables.length === 0 ? (
-          <p className="muted">No tables yet.</p>
+          <p className="muted">No tables yet. Add one above to start editing outcomes.</p>
         ) : (
           <div className="table-list">
             {project.reward_tables.map((t) => (
@@ -378,6 +597,9 @@ function App() {
                 onChange={(e) => updateActiveTable({ name: e.target.value })}
               />
             </div>
+            <button type="button" onClick={deleteActiveTable}>
+              Delete table
+            </button>
             <div className="field">
               <label htmlFor="mechanic">Mechanic</label>
               <select
@@ -415,7 +637,7 @@ function App() {
                       >;
                       setSelection({
                         mechanic: "multiple_weighted",
-                        draws: { ...current.draws, min: numberValue(e.target.value) },
+                        draws: { ...current.draws, min: numberValue(e.target.value, "draws min") },
                         replacement: current.replacement,
                       });
                     }}
@@ -434,7 +656,7 @@ function App() {
                       >;
                       setSelection({
                         mechanic: "multiple_weighted",
-                        draws: { ...current.draws, max: numberValue(e.target.value) },
+                        draws: { ...current.draws, max: numberValue(e.target.value, "draws max") },
                         replacement: current.replacement,
                       });
                     }}
@@ -486,7 +708,7 @@ function App() {
                       step="any"
                       value={outcome.weight}
                       onChange={(e) =>
-                        updateOutcome(outcome.id, { weight: numberValue(e.target.value) })
+                        updateOutcome(outcome.id, { weight: numberValue(e.target.value, "weight") })
                       }
                     />
                   </label>
@@ -498,9 +720,11 @@ function App() {
                         step="any"
                         min={0}
                         max={1}
-                        value={outcome.probability ?? 0}
+                        value={outcome.probability ?? 0.5}
                         onChange={(e) =>
-                          updateOutcome(outcome.id, { probability: numberValue(e.target.value) })
+                          updateOutcome(outcome.id, {
+                            probability: numberValue(e.target.value, "probability"),
+                          })
                         }
                       />
                     </label>
@@ -510,10 +734,14 @@ function App() {
                     <input
                       type="number"
                       min={1}
+                      step={1}
                       value={outcome.quantity.min}
                       onChange={(e) =>
                         updateOutcome(outcome.id, {
-                          quantity: { ...outcome.quantity, min: numberValue(e.target.value) },
+                          quantity: {
+                            ...outcome.quantity,
+                            min: numberValue(e.target.value, "quantity min"),
+                          },
                         })
                       }
                     />
@@ -523,10 +751,14 @@ function App() {
                     <input
                       type="number"
                       min={1}
+                      step={1}
                       value={outcome.quantity.max}
                       onChange={(e) =>
                         updateOutcome(outcome.id, {
-                          quantity: { ...outcome.quantity, max: numberValue(e.target.value) },
+                          quantity: {
+                            ...outcome.quantity,
+                            max: numberValue(e.target.value, "quantity max"),
+                          },
                         })
                       }
                     />
@@ -561,11 +793,8 @@ function App() {
     );
   }
 
-  const showEmptyState =
-    project === null || (activeId === "tables" && project.reward_tables.length === 0);
-  const showEditor =
-    project !== null &&
-    (activeId === "projects" || (activeId === "tables" && project.reward_tables.length > 0));
+  const showEmptyState = project === null;
+  const showEditor = project !== null && (activeId === "projects" || activeId === "tables");
 
   return (
     <div className="app">
