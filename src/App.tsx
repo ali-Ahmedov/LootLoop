@@ -1005,10 +1005,12 @@ function App() {
       try {
         const response = await fetch(`presets-v2/${v2PresetFile}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        setV2Json(await response.text());
+        const text = await response.text();
+        setV2Json(text);
         setV2Report(null);
         setV2ScenarioId(null);
-        setNotice({ kind: "info", text: "Preset loaded into the editor." });
+        await validateV2Project(text);
+        setNotice({ kind: "info", text: "Preset loaded and valid." });
       } catch (error) {
         setNotice({ kind: "error", text: String(error) });
       }
