@@ -4,7 +4,7 @@ use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
     evaluate_assertions, exact_summary, migrate_v1_project, parse_project_v2, project_from_value,
-    run_simulation, scenario_report, validate_project_v2,
+    run_simulation, scenario_report, scenario_report_multi, validate_project_v2,
 };
 use lootloop_core::CoreError;
 use lootloop_core::model::Project;
@@ -155,6 +155,7 @@ async fn run_v2_scenario_command(
     project_json: String,
     scenario_id: Option<String>,
     seed: u64,
+    runs: u64,
 ) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
     tauri::async_runtime::spawn_blocking(move || {
         let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
@@ -169,7 +170,12 @@ async fn run_v2_scenario_command(
                 .first()
                 .ok_or_else(|| ApiError::validation("project has no scenarios"))?,
         };
-        let report = scenario_report(&project, scenario, seed).map_err(core_error_to_api)?;
+        let report = if runs > 1 {
+            scenario_report_multi(&project, scenario, seed, runs)
+        } else {
+            scenario_report(&project, scenario, seed)
+        }
+        .map_err(core_error_to_api)?;
         Ok(ApiEnvelope::new(report))
     })
     .await

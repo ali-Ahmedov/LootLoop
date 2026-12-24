@@ -47,6 +47,24 @@ export interface V2ScenarioReport {
   samples: V2Samples | null;
 }
 
+export interface V2MultiReport {
+  project: string;
+  scenario: string;
+  source: string;
+  seed: number;
+  runs: number;
+  exact: V2Exact;
+  mean_grants_total: Record<string, number>;
+  results: {
+    seed: number;
+    attempts_done: number;
+    stopped_by: string | null;
+    grants_total: Record<string, number>;
+  }[];
+}
+
+export type V2RunReport = V2ScenarioReport | V2MultiReport;
+
 export async function validateV2Project(projectJson: string): Promise<unknown> {
   const envelope = await invoke<ApiEnvelope<unknown>>(
     "validate_v2_project_command",
@@ -69,10 +87,11 @@ export async function runV2Scenario(
   projectJson: string,
   scenarioId: string | null,
   seed: number,
-): Promise<V2ScenarioReport> {
-  const envelope = await invoke<ApiEnvelope<V2ScenarioReport>>(
+  runs = 1,
+): Promise<V2RunReport> {
+  const envelope = await invoke<ApiEnvelope<V2RunReport>>(
     "run_v2_scenario_command",
-    { projectJson, scenarioId, seed },
+    { projectJson, scenarioId, seed, runs },
   );
   return envelope.data;
 }

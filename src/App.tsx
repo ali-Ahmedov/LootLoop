@@ -32,7 +32,7 @@ import {
   V2_PRESET_FILES,
   runV2Scenario,
   validateV2Project,
-  type V2ScenarioReport,
+  type V2RunReport,
 } from "./v2";
 
 type SectionId =
@@ -132,7 +132,8 @@ function App() {
   const [v2Result, setV2Result] = useState("");
   const [v2Busy, setV2Busy] = useState(false);
   const [v2PresetFile, setV2PresetFile] = useState(V2_PRESET_FILES[0]);
-  const [v2Report, setV2Report] = useState<V2ScenarioReport | null>(null);
+  const [v2Report, setV2Report] = useState<V2RunReport | null>(null);
+  const [v2Runs, setV2Runs] = useState("1");
   const [v2ScenarioId, setV2ScenarioId] = useState<string | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [activeTableId, setActiveTableId] = useState<string | null>(null);
@@ -1031,10 +1032,18 @@ function App() {
       setV2Busy(true);
       try {
         const seed = Number(v2Seed);
+        const parsedRuns = Number(v2Runs);
+        const runs =
+          Number.isFinite(parsedRuns) &&
+          Math.trunc(parsedRuns) >= 1 &&
+          Math.trunc(parsedRuns) <= 100000
+            ? Math.trunc(parsedRuns)
+            : 1;
         const report = await runV2Scenario(
           v2Json,
           v2ScenarioId,
           Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 42,
+          runs,
         );
         setV2Report(report);
         setV2Result(JSON.stringify(report, null, 2));
@@ -1100,6 +1109,13 @@ function App() {
             onChange={(event) => setV2Seed(event.target.value)}
           />
         </label>
+        <label>
+          Runs
+          <input
+            value={v2Runs}
+            onChange={(event) => setV2Runs(event.target.value)}
+          />
+        </label>
         {v2ScenarioIds.length > 0 && (
           <label>
             Scenario
@@ -1128,7 +1144,7 @@ function App() {
             Run scenario
           </button>
         </div>
-        {v2Report !== null && (
+        {v2Report !== null && "attempts_done" in v2Report && (
           <div className="v2-summary">
             <p>
               {v2Report.exact.exact_success_probability !== undefined
