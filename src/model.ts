@@ -179,6 +179,12 @@ export interface CompareResponse {
   assertions: AssertionComparison[];
 }
 
+export interface SavedProjectSummary {
+  id: string;
+  name: string;
+  updated_at: number;
+}
+
 export function nextId(prefix: string, existing: string[]): string {
   let n = existing.length + 1;
   while (existing.includes(`${prefix}-${n}`)) {

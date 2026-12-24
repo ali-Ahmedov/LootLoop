@@ -1,8 +1,28 @@
+mod store;
+
 use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
     evaluate_assertions, exact_summary, project_from_value, run_simulation,
 };
+use lootloop_core::model::Project;
+use store::{ProjectSummary, Store, StoreError};
+use tauri::Manager;
+
+fn store_error(error: StoreError) -> ApiError {
+    match error {
+        StoreError::Db(message) => ApiError::internal(message),
+        StoreError::Validation(message) => ApiError::validation(message),
+    }
+}
+
+fn db_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, ApiError> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| ApiError::internal(format!("cannot resolve app data directory: {e}")))?;
+    Ok(dir.join("lootloop.db"))
+}
 
 #[tauri::command]
 async fn run_simulation_command(
@@ -33,11 +53,9 @@ async fn evaluate_assertions_command(
     assertions: Vec<Assertion>,
 ) -> Result<ApiEnvelope<Vec<AssertionResult>>, ApiError> {
     let project = project_from_value(project)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        evaluate_assertions(&project, &source_id, &assertions)
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("assertion task failed: {e}")))?
+    tauri::async_runtime::spawn_blocking(move || evaluate_assertions(&project, &source_id, &assertions))
+        .await
+        .map_err(|e| ApiError::internal(format!("assertion task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -55,6 +73,62 @@ async fn compare_command(
     .map_err(|e| ApiError::internal(format!("comparison task failed: {e}")))?
 }
 
+#[tauri::command]
+async fn save_project_command(
+    app: tauri::AppHandle,
+    project: serde_json::Value,
+) -> Result<(), ApiError> {
+    let project = project_from_value(project)?;
+    let path = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&path).map_err(store_error)?;
+        store.save(&project).map_err(store_error)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("save task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn list_projects_command(
+    app: tauri::AppHandle,
+) -> Result<Vec<ProjectSummary>, ApiError> {
+    let path = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&path).map_err(store_error)?;
+        store.list().map_err(store_error)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("list task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn load_project_command(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<Option<Project>, ApiError> {
+    let path = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&path).map_err(store_error)?;
+        store.load(&id).map_err(store_error)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("load task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn delete_project_command(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<bool, ApiError> {
+    let path = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = Store::open(&path).map_err(store_error)?;
+        store.delete(&id).map_err(store_error)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("delete task failed: {e}")))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -63,7 +137,11 @@ pub fn run() {
             run_simulation_command,
             exact_summary_command,
             evaluate_assertions_command,
-            compare_command
+            compare_command,
+            save_project_command,
+            list_projects_command,
+            load_project_command,
+            delete_project_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
