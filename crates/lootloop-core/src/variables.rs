@@ -73,6 +73,16 @@ pub struct VariableDef {
     pub reset_when: Option<String>,
     #[serde(default)]
     pub reset_run_start: bool,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
 }
 
 impl VariableDef {
@@ -87,6 +97,11 @@ impl VariableDef {
             updates: Vec::new(),
             reset_when: None,
             reset_run_start: false,
+            name: id.to_string(),
+            label: id.to_string(),
+            min: None,
+            max: None,
+            unit: None,
         }
     }
 
@@ -101,6 +116,11 @@ impl VariableDef {
             updates: Vec::new(),
             reset_when: None,
             reset_run_start: false,
+            name: id.to_string(),
+            label: id.to_string(),
+            min: None,
+            max: None,
+            unit: None,
         }
     }
 
@@ -115,6 +135,11 @@ impl VariableDef {
             updates: Vec::new(),
             reset_when: None,
             reset_run_start: false,
+            name: id.to_string(),
+            label: id.to_string(),
+            min: None,
+            max: None,
+            unit: None,
         }
     }
 }
@@ -205,6 +230,39 @@ pub struct EvalContext {
     defs: HashMap<String, VariableDef>,
     values: HashMap<String, Value>,
     curves: HashMap<String, Curve>,
+    duplicate_id: Option<String>,
+}
+
+fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()> {
+    if def.kind == VarKind::Choice
+        && !def.options.is_empty()
+        && let Value::Choice(choice) = value
+        && !def.options.iter().any(|o| o == choice)
+    {
+        return Err(FormulaError::UnknownName(format!(
+            "{choice} (not in options for variable {})",
+            def.id
+        )));
+    }
+    if let Value::Num(n) = value {
+        if let Some(min) = def.min
+            && *n < min
+        {
+            return Err(FormulaError::Overflow(format!(
+                "variable {} value {n} below minimum {min}",
+                def.id
+            )));
+        }
+        if let Some(max) = def.max
+            && *n > max
+        {
+            return Err(FormulaError::Overflow(format!(
+                "variable {} value {n} above maximum {max}",
+                def.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl EvalContext {
@@ -213,15 +271,33 @@ impl EvalContext {
         values: HashMap<String, Value>,
         curves: HashMap<String, Curve>,
     ) -> Self {
+        let mut map: HashMap<String, VariableDef> = HashMap::new();
+        let mut duplicate_id: Option<String> = None;
+        for def in defs {
+            if map.contains_key(&def.id) && duplicate_id.is_none() {
+                duplicate_id = Some(def.id.clone());
+            }
+            map.insert(def.id.clone(), def);
+        }
         EvalContext {
-            defs: defs.into_iter().map(|d| (d.id.clone(), d)).collect(),
+            defs: map,
             values,
             curves,
+            duplicate_id,
         }
     }
 
     pub fn validate(&self) -> FormulaResult<()> {
-        for def in self.defs.values() {
+        if let Some(id) = &self.duplicate_id {
+            return Err(FormulaError::TypeMismatch {
+                expected: "unique variable ids".to_string(),
+                found: format!("duplicate id {id}"),
+            });
+        }
+        let mut sorted_ids: Vec<&String> = self.defs.keys().collect();
+        sorted_ids.sort();
+        for id in sorted_ids {
+            let def = &self.defs[id];
             if !is_valid_identifier(&def.id) {
                 return Err(FormulaError::TypeMismatch {
                     expected: "identifier matching [A-Za-z_][A-Za-z0-9_]* and not reserved"
@@ -273,6 +349,15 @@ impl EvalContext {
                             found: default.type_name().to_string(),
                         });
                     }
+                    if let Value::Num(n) = default
+                        && !n.is_finite()
+                    {
+                        return Err(FormulaError::Overflow(format!(
+                            "variable {} default is not finite",
+                            def.id
+                        )));
+                    }
+                    check_value_constraints(def, default)?;
                     if def.kind == VarKind::Choice && !def.options.is_empty() {
                         let Value::Choice(choice) = default else {
                             unreachable!()
@@ -341,6 +426,52 @@ impl EvalContext {
                 }
             }
         }
+        fn visit_derived(
+            id: &str,
+            graph: &HashMap<String, Vec<String>>,
+            colors: &mut HashMap<String, u8>,
+        ) -> FormulaResult<()> {
+            match colors.get(id).copied().unwrap_or(0) {
+                1 => return Err(FormulaError::CircularReference(id.to_string())),
+                2 => return Ok(()),
+                _ => {}
+            }
+            colors.insert(id.to_string(), 1);
+            if let Some(next) = graph.get(id) {
+                for target in next {
+                    visit_derived(target, graph, colors)?;
+                }
+            }
+            colors.insert(id.to_string(), 2);
+            Ok(())
+        }
+        let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+        for def in self.defs.values() {
+            if def.role == VarRole::Derived
+                && let Some(formula) = &def.formula
+            {
+                let ast = crate::formula::parse(formula)?;
+                let mut referenced = Vec::new();
+                crate::formula::collect_variables(&ast, &mut referenced);
+                graph.insert(
+                    def.id.clone(),
+                    referenced
+                        .into_iter()
+                        .filter(|name| {
+                            self.defs
+                                .get(name)
+                                .is_some_and(|d| d.role == VarRole::Derived)
+                        })
+                        .collect(),
+                );
+            }
+        }
+        let mut colors: HashMap<String, u8> = HashMap::new();
+        let mut derived_ids: Vec<&String> = graph.keys().collect();
+        derived_ids.sort();
+        for id in derived_ids {
+            visit_derived(id, &graph, &mut colors)?;
+        }
         Ok(())
     }
 
@@ -385,6 +516,11 @@ impl EvalContext {
             .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
         let value = match def.role {
             VarRole::Derived => {
+                if visiting.borrow().len() > 512 {
+                    return Err(FormulaError::Overflow(
+                        "derived variable chain exceeds 512 levels".to_string(),
+                    ));
+                }
                 if !visiting.borrow_mut().insert(name.to_string()) {
                     return Err(FormulaError::CircularReference(name.to_string()));
                 }
@@ -413,6 +549,7 @@ impl EvalContext {
                 found: value.type_name().to_string(),
             });
         }
+        check_value_constraints(def, &value)?;
         Ok(value)
     }
 
@@ -427,6 +564,11 @@ impl EvalContext {
             .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
         let value = match def.role {
             VarRole::Derived => {
+                if visiting.borrow().len() > 512 {
+                    return Err(FormulaError::Overflow(
+                        "derived variable chain exceeds 512 levels".to_string(),
+                    ));
+                }
                 if !visiting.borrow_mut().insert(name.to_string()) {
                     return Err(FormulaError::CircularReference(name.to_string()));
                 }
@@ -455,6 +597,7 @@ impl EvalContext {
                 found: value.type_name().to_string(),
             });
         }
+        check_value_constraints(def, &value)?;
         Ok(value)
     }
 }
@@ -619,6 +762,57 @@ mod tests {
         reset.reset_when = Some("success".to_string());
         let c = ctx(vec![reset], &[]);
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn validate_enforces_bounds_options_duplicates_and_cycles() {
+        let mut bounded = VariableDef::input("level", VarKind::Number, Value::Num(99.0));
+        bounded.min = Some(1.0);
+        bounded.max = Some(50.0);
+        let c = ctx(vec![bounded.clone()], &[]);
+        assert!(c.validate().is_err());
+
+        bounded.default = Some(Value::Num(10.0));
+        let c = ctx(vec![bounded], &[("level", Value::Num(99.0))]);
+        assert!(c.validate().is_ok());
+        assert!(matches!(c.resolve("level"), Err(FormulaError::Overflow(_))));
+
+        let mut choice = VariableDef::input(
+            "season",
+            VarKind::Choice,
+            Value::Choice("winter".to_string()),
+        );
+        choice.options = vec!["winter".to_string(), "summer".to_string()];
+        let c = ctx(
+            vec![choice],
+            &[("season", Value::Choice("spring".to_string()))],
+        );
+        assert!(c.validate().is_ok());
+        assert!(matches!(
+            c.resolve("season"),
+            Err(FormulaError::UnknownName(_))
+        ));
+
+        let dup = ctx(
+            vec![
+                VariableDef::input("x", VarKind::Number, Value::Num(1.0)),
+                VariableDef::input("x", VarKind::Number, Value::Num(2.0)),
+            ],
+            &[],
+        );
+        assert!(dup.validate().is_err());
+
+        let cycle = ctx(
+            vec![
+                VariableDef::derived("a", VarKind::Number, "b + 1"),
+                VariableDef::derived("b", VarKind::Number, "a + 1"),
+            ],
+            &[],
+        );
+        assert!(matches!(
+            cycle.validate(),
+            Err(FormulaError::CircularReference(_))
+        ));
     }
 
     #[test]
