@@ -226,6 +226,7 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
             .map(|source| ScenarioDef {
                 id: source.id.clone(),
                 source_id: source.table_id.clone(),
+                attempts: Some(100),
                 ..ScenarioDef::default()
             })
             .collect(),
@@ -545,6 +546,20 @@ mod tests {
         let reparsed = parse_project_v2(&envelope.to_string()).unwrap();
         assert_eq!(reparsed.id, project.id);
         lootloop_core::validate_sources(&reparsed.sources).unwrap();
+
+        let scenario = reparsed.scenarios[0].clone();
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &reparsed.sources,
+            &scenario,
+            &reparsed.variables,
+            &reparsed.profiles,
+            std::collections::HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 100);
+        assert!(result.grants_total["gold-coin"] > 0.0);
     }
 
     #[test]
