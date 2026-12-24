@@ -1163,6 +1163,12 @@ function App() {
             {v2Report.exact.exact_expected_attempts !== undefined && (
               <p>Expected attempts to success: {v2Report.exact.exact_expected_attempts}</p>
             )}
+            {v2Report.samples !== null && (
+              <p>
+                Tracked value over {v2Report.samples.count} attempts — mean:{" "}
+                {v2Report.samples.mean}, median: {v2Report.samples.p50}
+              </p>
+            )}
             <p>
               Attempts: {v2Report.attempts_done}
               {v2Report.stopped_by !== null &&
