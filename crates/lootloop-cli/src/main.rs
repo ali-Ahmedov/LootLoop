@@ -12,6 +12,7 @@ const EXIT_IO: u8 = 3;
 const EXIT_VALIDATION: u8 = 4;
 const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
+const EXIT_ASSERT_FAILED: u8 = 7;
 
 fn exit_for_core(error: &lootloop_core::CoreError) -> u8 {
     match error {
@@ -27,7 +28,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -72,6 +73,23 @@ enum Command {
         runs: u64,
         out: Option<String>,
     },
+    Assert {
+        path: String,
+        scenario: Option<String>,
+        seed: u64,
+        stat: AssertStat,
+        percentile: f64,
+        op: lootloop_api::Comparison,
+        expected: f64,
+        tolerance: f64,
+        out: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum AssertStat {
+    Percentile,
+    Mean,
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -97,7 +115,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" => {}
+        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -143,6 +161,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut seed_given = false;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
+    let mut assert_stat: Option<AssertStat> = None;
+    let mut assert_percentile: Option<f64> = None;
+    let mut assert_op: Option<String> = None;
+    let mut assert_expected: Option<f64> = None;
+    let mut assert_tolerance: Option<f64> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -191,7 +214,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 runs = parsed;
                 i += 2;
             }
-            "--out" if first == "run" || first == "report" || first == "sweep" => {
+            "--out"
+                if first == "run" || first == "report" || first == "sweep" || first == "assert" =>
+            {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--out requires a value".to_string());
                 };
@@ -235,7 +260,81 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 sweep_values = Some(parsed);
                 i += 2;
             }
-            "--seed" if first == "run" || first == "sweep" || first == "report" => {
+            "--stat" if first == "assert" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--stat requires a value".to_string());
+                };
+                if assert_stat.is_some() {
+                    return Err("--stat given twice".to_string());
+                }
+                assert_stat = Some(match value.as_str() {
+                    "percentile" => AssertStat::Percentile,
+                    "mean" => AssertStat::Mean,
+                    other => return Err(format!("invalid --stat {other}")),
+                });
+                i += 2;
+            }
+            "--percentile" if first == "assert" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--percentile requires a value".to_string());
+                };
+                if assert_percentile.is_some() {
+                    return Err("--percentile given twice".to_string());
+                }
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid --percentile value {value}"))?;
+                if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
+                    return Err("--percentile must be between 0 and 100".to_string());
+                }
+                assert_percentile = Some(parsed);
+                i += 2;
+            }
+            "--op" if first == "assert" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--op requires a value".to_string());
+                };
+                if assert_op.is_some() {
+                    return Err("--op given twice".to_string());
+                }
+                assert_op = Some(value.clone());
+                i += 2;
+            }
+            "--expected" if first == "assert" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--expected requires a value".to_string());
+                };
+                if assert_expected.is_some() {
+                    return Err("--expected given twice".to_string());
+                }
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid --expected value {value}"))?;
+                if !parsed.is_finite() {
+                    return Err("--expected must be finite".to_string());
+                }
+                assert_expected = Some(parsed);
+                i += 2;
+            }
+            "--tolerance" if first == "assert" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--tolerance requires a value".to_string());
+                };
+                if assert_tolerance.is_some() {
+                    return Err("--tolerance given twice".to_string());
+                }
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid --tolerance value {value}"))?;
+                if !parsed.is_finite() || parsed < 0.0 {
+                    return Err("--tolerance must be non-negative".to_string());
+                }
+                assert_tolerance = Some(parsed);
+                i += 2;
+            }
+            "--seed"
+                if first == "run" || first == "sweep" || first == "report" || first == "assert" =>
+            {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
                 };
@@ -250,6 +349,28 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if first == "assert" {
+        let (Some(op_raw), Some(expected)) = (assert_op, assert_expected) else {
+            return Err("assert requires --op and --expected".to_string());
+        };
+        let op = match op_raw.as_str() {
+            "at-least" => lootloop_api::Comparison::AtLeast,
+            "at-most" => lootloop_api::Comparison::AtMost,
+            "near" => lootloop_api::Comparison::Near,
+            other => return Err(format!("invalid --op {other}")),
+        };
+        return Ok(Command::Assert {
+            path: path.clone(),
+            scenario,
+            seed,
+            stat: assert_stat.unwrap_or(AssertStat::Percentile),
+            percentile: assert_percentile.unwrap_or(50.0),
+            op,
+            expected,
+            tolerance: assert_tolerance.unwrap_or(0.0),
+            out: out_file,
+        });
     }
     if first == "sweep" {
         let (Some(variable), Some(values)) = (sweep_variable, sweep_values) else {
@@ -606,6 +727,75 @@ fn migrate_command(path: &str, out: &Option<String>) -> Result<String, (u8, Stri
     Ok(pretty)
 }
 
+struct AssertParams {
+    stat: AssertStat,
+    percentile: f64,
+    op: lootloop_api::Comparison,
+    expected: f64,
+    tolerance: f64,
+}
+
+fn assert_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    seed: u64,
+    params: &AssertParams,
+    out: &Option<String>,
+) -> Result<String, (u8, String)> {
+    let AssertParams {
+        stat,
+        percentile,
+        op,
+        expected,
+        tolerance,
+    } = *params;
+    let project = load_project(path)?;
+    let scenario = select_scenario(&project, scenario_id)?.clone();
+    let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    let mut rng = SeededRng::new(seed);
+    let result = run_scenario(
+        &project.sources,
+        &scenario,
+        &project.variables,
+        &project.profiles,
+        curves,
+        &mut rng,
+    )
+    .map_err(map_core)?;
+    let outcome = match stat {
+        AssertStat::Percentile => {
+            lootloop_api::check_percentile(&result.samples, percentile, op, expected, tolerance)
+        }
+        AssertStat::Mean => lootloop_api::check_mean(&result.samples, op, expected, tolerance),
+    };
+    let stat_name = match stat {
+        AssertStat::Percentile => "percentile",
+        AssertStat::Mean => "mean",
+    };
+    let mut payload = serde_json::json!({
+        "ok": outcome.passed,
+        "command": "assert",
+        "scenario": scenario.id,
+        "seed": seed,
+        "stat": stat_name,
+        "observed": outcome.observed,
+        "expected": expected,
+        "passed": outcome.passed,
+    });
+    if stat == AssertStat::Percentile {
+        payload["percentile"] = serde_json::json!(percentile);
+    }
+    let json = payload.to_string();
+    if outcome.passed {
+        emit(out, json)
+    } else {
+        match emit(out, json.clone()) {
+            Ok(_) => Err((EXIT_ASSERT_FAILED, json)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let value = lootloop_api::validate_project_v2(&project)
@@ -657,6 +847,29 @@ fn main() -> ExitCode {
             runs,
             out,
         } => report_command(path, scenario, *seed, *runs, out),
+        Command::Assert {
+            path,
+            scenario,
+            seed,
+            stat,
+            percentile,
+            op,
+            expected,
+            tolerance,
+            out,
+        } => assert_command(
+            path,
+            scenario,
+            *seed,
+            &AssertParams {
+                stat: *stat,
+                percentile: *percentile,
+                op: *op,
+                expected: *expected,
+                tolerance: *tolerance,
+            },
+            out,
+        ),
         Command::Sweep {
             path,
             scenario,
@@ -674,6 +887,10 @@ fn main() -> ExitCode {
         Ok(json) => {
             println!("{json}");
             ExitCode::from(EXIT_OK)
+        }
+        Err((code, message)) if code == EXIT_ASSERT_FAILED => {
+            println!("{message}");
+            ExitCode::from(code)
         }
         Err((code, message)) => {
             eprintln!("error: {message}");
@@ -945,6 +1162,48 @@ mod tests {
                 "--item".to_string(),
                 "sword".to_string(),
                 "--attempts".to_string(),
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_assert_command() {
+        let args = vec![
+            "assert".to_string(),
+            "p.json".to_string(),
+            "--percentile".to_string(),
+            "90".to_string(),
+            "--op".to_string(),
+            "at-least".to_string(),
+            "--expected".to_string(),
+            "100".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Assert {
+                path: "p.json".to_string(),
+                scenario: None,
+                seed: DEFAULT_SEED,
+                stat: AssertStat::Percentile,
+                percentile: 90.0,
+                op: lootloop_api::Comparison::AtLeast,
+                expected: 100.0,
+                tolerance: 0.0,
+                out: None,
+            }
+        );
+        assert!(parse_args(&["assert".to_string(), "p.json".to_string()]).is_err());
+        assert!(
+            parse_args(&[
+                "assert".to_string(),
+                "p.json".to_string(),
+                "--op".to_string(),
+                "near".to_string(),
+                "--expected".to_string(),
+                "1".to_string(),
+                "--percentile".to_string(),
+                "101".to_string(),
             ])
             .is_err()
         );
