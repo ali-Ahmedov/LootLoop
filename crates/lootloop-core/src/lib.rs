@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod assertions;
 pub mod comparison;
 pub mod dice;
@@ -19,6 +20,7 @@ pub(crate) mod test_support;
 pub mod validation;
 pub mod variables;
 
+pub use analysis::{mean as sample_mean, percentile};
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,
 };

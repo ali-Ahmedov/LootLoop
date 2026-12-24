@@ -33,6 +33,8 @@ pub struct ScenarioDef {
     pub attempts_per_hour: Option<f64>,
     #[serde(default)]
     pub stop_conditions: Vec<StopCondition>,
+    #[serde(default)]
+    pub track_variable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +43,7 @@ pub struct RunResult {
     pub grants_total: HashMap<String, f64>,
     pub final_state: HashMap<String, Value>,
     pub stopped_by: Option<String>,
+    pub samples: Vec<f64>,
 }
 
 fn validation(scenario_id: &str, message: String) -> CoreError {
@@ -119,6 +122,7 @@ pub fn run_scenario(
 
     let empty_roll: HashMap<String, Value> = HashMap::new();
     let mut grants_total: HashMap<String, f64> = HashMap::new();
+    let mut samples: Vec<f64> = Vec::new();
     let mut attempts_done: u64 = 0;
     let stopped_by: Option<String>;
 
@@ -203,6 +207,16 @@ pub fn run_scenario(
             }
         }
 
+        if let Some(tracked) = &scenario.track_variable {
+            let sample = state.get(tracked).and_then(|v| v.as_num()).ok_or_else(|| {
+                validation(
+                    &scenario.id,
+                    format!("tracked variable {tracked} has no numeric value"),
+                )
+            })?;
+            samples.push(sample);
+        }
+
         let mut stop: Option<String> = None;
         for condition in &scenario.stop_conditions {
             match condition {
@@ -245,6 +259,7 @@ pub fn run_scenario(
         grants_total,
         final_state: state,
         stopped_by,
+        samples,
     })
 }
 
@@ -322,6 +337,7 @@ mod tests {
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
+            track_variable: None,
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -373,6 +389,7 @@ mod tests {
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
+            track_variable: None,
             attempts: Some(1000),
             hours: None,
             attempts_per_hour: None,
@@ -406,6 +423,7 @@ mod tests {
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
+            track_variable: None,
             attempts: Some(4),
             hours: None,
             attempts_per_hour: None,
@@ -432,6 +450,7 @@ mod tests {
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
+            track_variable: None,
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -452,12 +471,56 @@ mod tests {
     }
 
     #[test]
+    fn tracked_variable_samples_feed_percentiles() {
+        let mut source = chance_source(1.0);
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "gain".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "xp".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
+        let scenario = ScenarioDef {
+            id: "track-run".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("xp".to_string()),
+            attempts: Some(100),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result =
+            run_scenario(&[source], &scenario, &defs, &[], HashMap::new(), &mut rng).unwrap();
+        assert_eq!(result.samples.len(), 100);
+        assert_eq!(
+            crate::analysis::percentile(&result.samples, 50.0),
+            Some(505.0)
+        );
+        assert_eq!(
+            crate::analysis::percentile(&result.samples, 100.0),
+            Some(1000.0)
+        );
+        assert_eq!(crate::analysis::mean(&result.samples), Some(505.0));
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
+            track_variable: None,
             attempts: None,
             hours: Some(2.5),
             attempts_per_hour: Some(100.0),
