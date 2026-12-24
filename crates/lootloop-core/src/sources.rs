@@ -224,7 +224,15 @@ fn condition_references(condition: &str, names: &[&str]) -> bool {
 fn validate_source_fields(source: &SourceDef) -> Result<()> {
     match source.kind {
         SourceKind::Chance => {
-            required(&source.probability, &source.id, "probability")?;
+            let probability = required(&source.probability, &source.id, "probability")?;
+            if let FormulaOrValue::Literal(p) = probability
+                && (!p.is_finite() || !(0.0..=1.0).contains(p))
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("chance probability literal {p} outside [0, 1]"),
+                ));
+            }
         }
         SourceKind::IntegerRange | SourceKind::DecimalRange => {
             let min = required(&source.min, &source.id, "min")?;
@@ -280,6 +288,20 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                     ));
                 }
             }
+        }
+    }
+    for outcome in &source.outcomes {
+        if outcome.enabled
+            && let Some(FormulaOrValue::Literal(p)) = &outcome.probability
+            && (!p.is_finite() || !(0.0..=1.0).contains(p))
+        {
+            return Err(validation(
+                &source.id,
+                format!(
+                    "outcome {} probability literal {p} outside [0, 1]",
+                    outcome.id
+                ),
+            ));
         }
     }
     Ok(())
@@ -1663,6 +1685,31 @@ mod tests {
         let mut bad_sides = base;
         bad_sides.dice_sides = Some(FormulaOrValue::literal(1.0));
         assert!(validate_sources(&[bad_sides]).is_err());
+    }
+
+    #[test]
+    fn validate_sources_checks_literal_probability_bounds() {
+        let bad = SourceDef {
+            id: "c".to_string(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(1.5)),
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[bad]).is_err());
+
+        let bad_outcome = SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::IndependentRolls,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                probability: Some(FormulaOrValue::literal(-0.5)),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[bad_outcome]).is_err());
     }
 
     #[test]
