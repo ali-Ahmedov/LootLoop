@@ -39,6 +39,27 @@ Rust workspace members: `src-tauri` (desktop shell), `crates/lootloop-core`
 public contracts). A developer with the prerequisites above can build
 and run everything from source with the commands here.
 
+## CLI (v2 projects)
+
+`crates/lootloop-cli` provides a standalone CLI over the same engine as
+the desktop app; the same project file and seed give the same results.
+Build it with `cargo build -p lootloop-cli` (binary:
+`target/debug/lootloop-cli.exe`, or `target/release/` for release builds).
+
+```
+lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]
+lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]
+lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]
+lootloop-cli validate <project.v2.json>
+lootloop-cli schema
+```
+
+Successful commands print one JSON object to stdout. Exit codes: `0` ok,
+`2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
+error, `6` exact probability unsupported for this source. Example project
+files (the five specification worked cases plus genre presets) live in
+`fixtures/v2/`; `lootloop-cli schema` prints the v2 JSON schema.
+
 ## Privacy & security
 
 LootLoop is offline-first: no accounts, telemetry, analytics, or external
