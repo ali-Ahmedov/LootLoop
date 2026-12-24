@@ -51,6 +51,7 @@ lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out 
 lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
 lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema

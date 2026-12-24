@@ -28,7 +28,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -84,6 +84,13 @@ enum Command {
         tolerance: f64,
         out: Option<String>,
     },
+    Compare {
+        path_a: String,
+        path_b: String,
+        scenario: Option<String>,
+        seed: u64,
+        out: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,7 +122,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" => {}
+        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -147,6 +154,61 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         }
         return Ok(Command::Migrate {
             path: path.clone(),
+            out,
+        });
+    }
+    if first == "compare" {
+        let Some(path_b) = args.get(2) else {
+            return Err("compare requires two project files".to_string());
+        };
+        let mut scenario: Option<String> = None;
+        let mut seed = DEFAULT_SEED;
+        let mut seed_given = false;
+        let mut out: Option<String> = None;
+        let mut i = 3;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--scenario" => {
+                    let Some(value) = args.get(i + 1) else {
+                        return Err("--scenario requires a value".to_string());
+                    };
+                    if scenario.is_some() {
+                        return Err("--scenario given twice".to_string());
+                    }
+                    scenario = Some(value.clone());
+                    i += 2;
+                }
+                "--seed" => {
+                    let Some(value) = args.get(i + 1) else {
+                        return Err("--seed requires a value".to_string());
+                    };
+                    if seed_given {
+                        return Err("--seed given twice".to_string());
+                    }
+                    seed_given = true;
+                    seed = value
+                        .parse::<u64>()
+                        .map_err(|_| format!("invalid seed {value}"))?;
+                    i += 2;
+                }
+                "--out" => {
+                    let Some(value) = args.get(i + 1) else {
+                        return Err("--out requires a value".to_string());
+                    };
+                    if out.is_some() {
+                        return Err("--out given twice".to_string());
+                    }
+                    out = Some(value.clone());
+                    i += 2;
+                }
+                other => return Err(format!("unknown argument {other}")),
+            }
+        }
+        return Ok(Command::Compare {
+            path_a: path.clone(),
+            path_b: path_b.clone(),
+            scenario,
+            seed,
             out,
         });
     }
@@ -796,6 +858,66 @@ fn assert_command(
     }
 }
 
+fn compare_command(
+    path_a: &str,
+    path_b: &str,
+    scenario_id: &Option<String>,
+    seed: u64,
+    out: &Option<String>,
+) -> Result<String, (u8, String)> {
+    let project_a = load_project(path_a)?;
+    let project_b = load_project(path_b)?;
+    let scenario_a = select_scenario(&project_a, scenario_id)?.clone();
+    let scenario_b = select_scenario(&project_b, scenario_id)?.clone();
+    let run_one = |project: &ProjectV2, scenario: &lootloop_api::ScenarioDef| {
+        let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+        let mut rng = SeededRng::new(seed);
+        run_scenario(
+            &project.sources,
+            scenario,
+            &project.variables,
+            &project.profiles,
+            curves,
+            &mut rng,
+        )
+        .map_err(map_core)
+    };
+    let result_a = run_one(&project_a, &scenario_a)?;
+    let result_b = run_one(&project_b, &scenario_b)?;
+    let mut items: Vec<&String> = result_a
+        .grants_total
+        .keys()
+        .chain(result_b.grants_total.keys())
+        .collect();
+    items.sort();
+    items.dedup();
+    let grants: serde_json::Map<String, serde_json::Value> = items
+        .iter()
+        .map(|item| {
+            let a = result_a.grants_total.get(*item).copied().unwrap_or(0.0);
+            let b = result_b.grants_total.get(*item).copied().unwrap_or(0.0);
+            (
+                (*item).clone(),
+                serde_json::json!({ "a": a, "b": b, "delta": b - a }),
+            )
+        })
+        .collect();
+    emit(
+        out,
+        serde_json::json!({
+            "ok": true,
+            "command": "compare",
+            "scenario_a": scenario_a.id,
+            "scenario_b": scenario_b.id,
+            "seed": seed,
+            "attempts_done_a": result_a.attempts_done,
+            "attempts_done_b": result_b.attempts_done,
+            "grants": grants,
+        })
+        .to_string(),
+    )
+}
+
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let value = lootloop_api::validate_project_v2(&project)
@@ -870,6 +992,13 @@ fn main() -> ExitCode {
             },
             out,
         ),
+        Command::Compare {
+            path_a,
+            path_b,
+            scenario,
+            seed,
+            out,
+        } => compare_command(path_a, path_b, scenario, *seed, out),
         Command::Sweep {
             path,
             scenario,
@@ -1207,6 +1336,28 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn parse_compare_command() {
+        let args = vec![
+            "compare".to_string(),
+            "a.json".to_string(),
+            "b.json".to_string(),
+            "--seed".to_string(),
+            "5".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Compare {
+                path_a: "a.json".to_string(),
+                path_b: "b.json".to_string(),
+                scenario: None,
+                seed: 5,
+                out: None,
+            }
+        );
+        assert!(parse_args(&["compare".to_string(), "a.json".to_string()]).is_err());
     }
 
     #[test]
