@@ -31,6 +31,7 @@ mod tests {
     const LOOT_CASE: &str = include_str!("../../../fixtures/v2/03-loot-table.v2.json");
     const D20_CASE: &str = include_str!("../../../fixtures/v2/04-d20-check.v2.json");
     const PITY_CASE: &str = include_str!("../../../fixtures/v2/05-pity.v2.json");
+    const RPG_PRESET: &str = include_str!("../../../fixtures/v2/presets/rpg-grind.v2.json");
 
     #[test]
     fn all_five_worked_cases_parse() {
@@ -162,6 +163,49 @@ mod tests {
         )
         .unwrap();
         assert!((p - 0.45).abs() < 1e-12, "p {p}");
+    }
+
+    #[test]
+    fn rpg_preset_runs_from_file() {
+        let project = parse_project_v2(RPG_PRESET).unwrap();
+        let curves = lootloop_core::curves_map(&project.curves).unwrap();
+        let scenario = project.scenarios[0].clone();
+        let mut rng = SeededRng::new(11);
+        let result = run_scenario(
+            &project.sources,
+            &scenario,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            &mut rng,
+        )
+        .unwrap();
+        assert!(
+            result.attempts_done < 500,
+            "attempts {}",
+            result.attempts_done
+        );
+        assert!(result.final_state["xp"].as_num().unwrap() >= 300.0);
+        assert!(result.final_state["gold"].as_num().unwrap() > 0.0);
+        assert_eq!(result.stopped_by.as_deref(), Some("level_reached:xp"));
+        assert_eq!(result.samples.len() as u64, result.attempts_done);
+        assert!(
+            lootloop_core::check_mean(
+                &result.samples,
+                lootloop_core::Comparison::AtLeast,
+                150.0,
+                0.0,
+            )
+            .passed
+        );
+
+        let inputs = lootloop_core::merged_inputs(&scenario, &project.profiles).unwrap();
+        let ctx = EvalContext::new(project.variables.clone(), inputs, curves);
+        assert_eq!(ctx.eval("xp_needed").unwrap(), FormulaValue::Num(100.0));
+        assert_eq!(
+            lootloop_core::attempts_to_first(&result.samples, 300.0),
+            Some(result.attempts_done)
+        );
     }
 
     #[test]
