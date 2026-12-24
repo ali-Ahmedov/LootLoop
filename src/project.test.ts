@@ -292,17 +292,45 @@ describe("buildReport", () => {
         outcomes: [],
         items: [],
       },
-      exact: null,
-      assertions: null,
+      exact: { outcomes: [], items: [] },
+      assertions: [
+        {
+          status: "pass",
+          actual: 0.25,
+          expected: "0.2..=0.3",
+          expected_min: 0.2,
+          expected_max: 0.3,
+          message: "pass: actual 0.25 vs expected 0.2..=0.3",
+        },
+      ],
+      table: project.reward_tables[0],
+      comparison: null,
     });
     expect(report.schema_version).toBe(1);
     expect(report.kind).toBe("lootloop-simulation-report");
     expect(report.project).toEqual({ id: project.id, name: project.name });
+    expect(report.source_id).toBe("src");
     expect(report.source_name).toBe("Source");
+    expect(report.table.id).toBe("t");
     expect(report.simulation.seed).toBe(42);
     expect(report.simulation.iterations).toBe(100);
-    expect(report.exact).toBeNull();
-    expect(report.assertions).toBeNull();
+    expect(report.exact).toEqual({ outcomes: [], items: [] });
+    expect(report.assertions?.[0].status).toBe("pass");
+    expect(report.comparison).toBeNull();
+  });
+
+  it("falls back to the source id when the source is missing", () => {
+    const project = validProject();
+    const report = buildReport({
+      project,
+      sourceId: "missing-source",
+      simulation: { seed: 1, iterations: 1, total_grants: 0, outcomes: [], items: [] },
+      exact: null,
+      assertions: null,
+      table: project.reward_tables[0],
+      comparison: null,
+    });
+    expect(report.source_name).toBe("missing-source");
   });
 });
 

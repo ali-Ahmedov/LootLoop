@@ -90,6 +90,19 @@ function isSavedSummary(e: unknown): e is SavedProjectSummary {
   );
 }
 
+function downloadJson(filename: string, value: unknown) {
+  const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {
+    type: "application/json",
+  });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function App() {
   const [activeId, setActiveId] = useState<SectionId>("projects");
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -127,6 +140,8 @@ function App() {
   const [exactResult, setExactResult] = useState<ExactSummary | null>(null);
   const [runLabel, setRunLabel] = useState<string | null>(null);
   const [runSourceId, setRunSourceId] = useState<string | null>(null);
+  const [runTable, setRunTable] = useState<Project["reward_tables"][number] | null>(null);
+  const [assertSourceId, setAssertSourceId] = useState<string | null>(null);
   const projectRef = useRef<Project | null>(null);
   const baselineRef = useRef<Project | null>(null);
   const assertionsRef = useRef<Assertion[]>([]);
@@ -194,6 +209,8 @@ function App() {
     setSimResult(null);
     setExactResult(null);
     setRunLabel(null);
+    setRunSourceId(null);
+    setRunTable(null);
     setAssertResults(null);
     setCompareResult(null);
   }, [project]);
@@ -267,6 +284,7 @@ function App() {
       setSimResult(simulation.data);
       setRunLabel(source.name);
       setRunSourceId(source.id);
+      setRunTable(snapshot.reward_tables.find((t) => t.id === source.table_id) ?? null);
       showInfo(`Simulation complete: ${iterations} attempts (estimates).`);
     } catch (error) {
       showError(errorText(error));
@@ -475,16 +493,7 @@ function App() {
       );
       return;
     }
-    const blob = new Blob([JSON.stringify({ schema_version: 1, project }, null, 2) + "\n"], {
-      type: "application/json",
-    });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${project.id}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    downloadJson(`${project.id}.json`, { schema_version: 1, project });
     showInfo("Project JSON exported.");
   }
 
@@ -693,6 +702,7 @@ function App() {
         return;
       }
       setAssertResults(parsed.data);
+      setAssertSourceId(simSource.id);
       showInfo("Assertions evaluated (exact).");
     } catch (error) {
       showError(errorText(error));
@@ -1067,25 +1077,25 @@ function App() {
   }
 
   function exportReport() {
-    if (project === null || simResult === null || runSourceId === null) return;
-    const report = buildReport({
-      project,
-      sourceId: runSourceId,
-      simulation: simResult,
-      exact: exactResult,
-      assertions: assertResults,
-    });
-    const blob = new Blob([JSON.stringify(report, null, 2) + "\n"], {
-      type: "application/json",
-    });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `lootloop-report-${runSourceId}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    showInfo("Simulation report exported.");
+    if (project === null || simResult === null || runSourceId === null || runTable === null) {
+      showError("Run a simulation first.");
+      return;
+    }
+    try {
+      const report = buildReport({
+        project,
+        sourceId: runSourceId,
+        simulation: simResult,
+        exact: exactResult,
+        assertions: assertSourceId === runSourceId ? assertResults : null,
+        table: runTable,
+        comparison: compareResult,
+      });
+      downloadJson(`lootloop-report-${runSourceId}.json`, report);
+      showInfo("Simulation report exported.");
+    } catch (error) {
+      showError(errorText(error));
+    }
   }
 
   function renderSimulate() {
@@ -1108,6 +1118,8 @@ function App() {
                   setSimSourceId(e.target.value);
                   setSimResult(null);
                   setExactResult(null);
+                  setAssertResults(null);
+                  setCompareResult(null);
                 }}
               >
                 {project.reward_sources.map((s) => (

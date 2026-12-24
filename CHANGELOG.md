@@ -21,3 +21,8 @@ Format follows Keep a Changelog; versioning is SemVer (tags from v0.1.0).
   simulation API over checked JSON envelopes (LL-003, LL-011).
 - CI pipeline on Windows runners: Rust fmt/clippy/tests/audit and
   frontend format/typecheck/build (LL-004).
+- Project and loot-table editor with JSON export/import (LL-015, LL-019),
+  simulation interface with exact probabilities shown separately from
+  estimates (LL-016), assertion and comparison interfaces (LL-017),
+  SQLite project persistence (LL-018), and simulation report export
+  (LL-020).

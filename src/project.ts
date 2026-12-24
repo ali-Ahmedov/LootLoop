@@ -6,6 +6,7 @@ import type {
   Outcome,
   Project,
   QuantityRange,
+  RewardTable,
   SelectionConfig,
   SimulationResult,
   Variable,
@@ -528,6 +529,8 @@ export interface SimulationReport {
   project: { id: string; name: string };
   source_id: string;
   source_name: string;
+  table: RewardTable;
+  comparison: CompareResponse | null;
   simulation: SimulationResult;
   exact: ExactSummary | null;
   assertions: AssertionResult[] | null;
@@ -539,6 +542,8 @@ export function buildReport(args: {
   simulation: SimulationResult;
   exact: ExactSummary | null;
   assertions: AssertionResult[] | null;
+  table: RewardTable;
+  comparison: CompareResponse | null;
 }): SimulationReport {
   const source = args.project.reward_sources.find((s) => s.id === args.sourceId);
   return {
@@ -550,6 +555,8 @@ export function buildReport(args: {
     simulation: args.simulation,
     exact: args.exact,
     assertions: args.assertions,
+    table: args.table,
+    comparison: args.comparison,
   };
 }
 
