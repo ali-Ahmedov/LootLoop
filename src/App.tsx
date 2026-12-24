@@ -27,7 +27,12 @@ import {
   projectFormIssues,
   validateRunInputs,
 } from "./project";
-import { V2_PRESET_FILES, runV2Scenario, validateV2Project } from "./v2";
+import {
+  V2_PRESET_FILES,
+  runV2Scenario,
+  validateV2Project,
+  type V2ScenarioReport,
+} from "./v2";
 
 type SectionId =
   | "projects"
@@ -126,6 +131,7 @@ function App() {
   const [v2Result, setV2Result] = useState("");
   const [v2Busy, setV2Busy] = useState(false);
   const [v2PresetFile, setV2PresetFile] = useState(V2_PRESET_FILES[0]);
+  const [v2Report, setV2Report] = useState<V2ScenarioReport | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [activeTableId, setActiveTableId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("");
@@ -998,6 +1004,7 @@ function App() {
         const response = await fetch(`presets-v2/${v2PresetFile}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         setV2Json(await response.text());
+        setV2Report(null);
         setNotice({ kind: "info", text: "Preset loaded into the editor." });
       } catch (error) {
         setNotice({ kind: "error", text: String(error) });
@@ -1024,6 +1031,7 @@ function App() {
           null,
           Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 42,
         );
+        setV2Report(report);
         setV2Result(JSON.stringify(report, null, 2));
         setNotice({ kind: "info", text: "V2 scenario completed" });
       } catch (error) {
@@ -1081,6 +1089,30 @@ function App() {
             Run scenario
           </button>
         </div>
+        {v2Report !== null && (
+          <div className="v2-summary">
+            <p>
+              {v2Report.exact.exact_success_probability !== undefined
+                ? `Exact success probability: ${v2Report.exact.exact_success_probability}`
+                : "Exact probability unsupported — simulation result"}
+            </p>
+            <p>
+              Attempts: {v2Report.attempts_done}
+              {v2Report.stopped_by !== null &&
+                ` (stopped by ${v2Report.stopped_by})`}
+            </p>
+            {Object.entries(v2Report.grants_total).map(([item, quantity]) => (
+              <p key={item}>
+                {item}: {quantity} granted
+              </p>
+            ))}
+            {Object.entries(v2Report.final_state).map(([name, value]) => (
+              <p key={name}>
+                {name}: {String(value)}
+              </p>
+            ))}
+          </div>
+        )}
         {v2Result !== "" && <pre>{v2Result}</pre>}
       </section>
     );
