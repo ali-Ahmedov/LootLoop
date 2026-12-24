@@ -1128,11 +1128,13 @@ function App() {
             Scenario
             <select
               value={v2ScenarioId ?? ""}
-              onChange={(event) =>
+              onChange={(event) => {
                 setV2ScenarioId(
                   event.target.value === "" ? null : event.target.value,
-                )
-              }
+                );
+                setV2Report(null);
+                setV2Result("");
+              }}
             >
               <option value="">First scenario</option>
               {v2ScenarioIds.map((id) => (
