@@ -12,6 +12,7 @@ pub mod simulation;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod validation;
+pub mod variables;
 
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,
@@ -37,3 +38,4 @@ pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
+pub use variables::{EvalContext, VarKind, VarRole, VariableDef};

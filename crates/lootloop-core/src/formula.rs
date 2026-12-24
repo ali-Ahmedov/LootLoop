@@ -44,6 +44,7 @@ pub enum FormulaError {
     DivideByZero,
     Overflow(String),
     LimitExceeded(String),
+    CircularReference(String),
 }
 
 impl fmt::Display for FormulaError {
@@ -59,6 +60,9 @@ impl fmt::Display for FormulaError {
             FormulaError::DivideByZero => write!(f, "division by zero"),
             FormulaError::Overflow(message) => write!(f, "overflow: {message}"),
             FormulaError::LimitExceeded(message) => write!(f, "limit exceeded: {message}"),
+            FormulaError::CircularReference(name) => {
+                write!(f, "circular reference involving: {name}")
+            }
         }
     }
 }
