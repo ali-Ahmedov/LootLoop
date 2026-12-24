@@ -549,6 +549,49 @@ pub fn exact_source_success_probability(
     }
 }
 
+pub fn exact_expected_attempts_chance(
+    sources: &[SourceDef],
+    entry_id: &str,
+    defs: &[VariableDef],
+    ctx: &EvalContext,
+) -> Result<f64> {
+    let source = sources
+        .iter()
+        .find(|s| s.id == entry_id)
+        .ok_or_else(|| validation(entry_id, "unknown source".to_string()))?;
+    if source.kind != SourceKind::Chance {
+        return Err(unsupported_exact(
+            entry_id,
+            "expected attempts is only defined for chance sources",
+        ));
+    }
+    let empty_state: HashMap<String, Value> = HashMap::new();
+    let empty_roll: HashMap<String, Value> = HashMap::new();
+    if let Some(condition) = &source.condition {
+        if text_reads_state(condition, defs) {
+            return Err(unsupported_exact(entry_id, "condition reads state"));
+        }
+        if !eval_bool(ctx, &empty_state, &empty_roll, entry_id, condition)? {
+            return Err(unsupported_exact(entry_id, "condition is false"));
+        }
+    }
+    let field = required(&source.probability, entry_id, "probability")?;
+    if field_reads_state(field, defs) {
+        return Err(unsupported_exact(entry_id, "probability reads state"));
+    }
+    let p = eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+    if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+        return Err(validation(
+            entry_id,
+            format!("chance probability {p} outside [0, 1]"),
+        ));
+    }
+    if p == 0.0 {
+        return Err(unsupported_exact(entry_id, "probability is zero"));
+    }
+    Ok(1.0 / p)
+}
+
 pub fn exact_expected_roll_value(
     sources: &[SourceDef],
     entry_id: &str,
@@ -1742,6 +1785,28 @@ mod tests {
         assert_eq!(outcome.grants, vec![("gem".to_string(), 1.0)]);
         let xp = state["xp"].as_num().unwrap();
         assert!((10.0..=20.0).contains(&xp), "xp {xp}");
+    }
+
+    #[test]
+    fn exact_expected_attempts_for_chance() {
+        let defs: Vec<VariableDef> = vec![];
+        let ctx = ctx_with(defs.clone());
+        let sources = xp_sources();
+        assert_eq!(
+            exact_expected_attempts_chance(&sources, "slime", &defs, &ctx).unwrap(),
+            4.0
+        );
+        assert!(matches!(
+            exact_expected_attempts_chance(&sources, "xp-range", &defs, &ctx),
+            Err(CoreError::Unsupported(_))
+        ));
+
+        let mut zero = xp_sources();
+        zero[0].probability = Some(FormulaOrValue::literal(0.0));
+        assert!(matches!(
+            exact_expected_attempts_chance(&zero, "slime", &defs, &ctx),
+            Err(CoreError::Unsupported(_))
+        ));
     }
 
     #[test]

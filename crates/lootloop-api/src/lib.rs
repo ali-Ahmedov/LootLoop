@@ -17,10 +17,11 @@ pub use lootloop_core::{
     ItemV2, KeepDef, KeepMode, OutcomeDef, ProfileDef, ProjectV2, RunResult, ScenarioDef,
     SourceDef, SourceKind, StateUpdate, StopCondition, SweepRow, SweepSpec, UpdateTrigger, VarKind,
     VarRole, VariableDef, attempt_source, attempts_to_first, check_mean, check_percentile,
-    check_statistic, curves_map, exact_expected_roll_value, exact_source_success_probability,
-    exact_success_probability, exact_table_expected_quantity, exact_table_item_probability,
-    is_valid_identifier, merged_inputs, percentile, roll_chance, roll_decimal_range, roll_dice,
-    roll_integer_range, run_repeated, run_scenario, run_sweep, sample_mean, validate_sources,
+    check_statistic, curves_map, exact_expected_attempts_chance, exact_expected_roll_value,
+    exact_source_success_probability, exact_success_probability, exact_table_expected_quantity,
+    exact_table_item_probability, is_valid_identifier, merged_inputs, percentile, roll_chance,
+    roll_decimal_range, roll_dice, roll_integer_range, run_repeated, run_scenario, run_sweep,
+    sample_mean, validate_sources,
 };
 pub use model_v2::{
     migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report, validate_project_v2,
