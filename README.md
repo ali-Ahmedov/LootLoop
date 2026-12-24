@@ -48,7 +48,7 @@ Build it with `cargo build -p lootloop-cli` (binary:
 
 ```
 lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]
-lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
@@ -63,7 +63,8 @@ probability (table sources); `--expected` switches the value to the
 exact expected roll value, or with `--item` the exact expected quantity
 per attempt; `--attempts` (chance sources, no `--item`) prints the exact
 expected attempts to first success. `report` combines the exact result (or an explicit
-unsupported marker) with one seeded simulation. `migrate` converts a
+unsupported marker) with a seeded simulation (`--runs N` repeats it over
+consecutive seeds and aggregates mean grants). `migrate` converts a
 v1 project file to v2 (pretty JSON to stdout, or to `--out FILE`).
 
 Successful commands print one JSON object to stdout (`--out FILE` on
