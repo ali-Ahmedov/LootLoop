@@ -40,6 +40,16 @@ export async function validateV2Project(projectJson: string): Promise<unknown> {
   return envelope.data;
 }
 
+export async function migrateV1Project(
+  project: unknown,
+): Promise<Record<string, unknown>> {
+  const envelope = await invoke<ApiEnvelope<Record<string, unknown>>>(
+    "migrate_v1_command",
+    { project },
+  );
+  return envelope.data;
+}
+
 export async function runV2Scenario(
   projectJson: string,
   scenarioId: string | null,

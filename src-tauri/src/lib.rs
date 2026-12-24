@@ -3,8 +3,8 @@ mod store;
 use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
-    evaluate_assertions, exact_summary, parse_project_v2, project_from_value, run_simulation,
-    scenario_report, validate_project_v2,
+    evaluate_assertions, exact_summary, migrate_v1_project, parse_project_v2, project_from_value,
+    run_simulation, scenario_report, validate_project_v2,
 };
 use lootloop_core::CoreError;
 use lootloop_core::model::Project;
@@ -176,6 +176,21 @@ async fn run_v2_scenario_command(
     .map_err(|e| ApiError::internal(format!("v2 scenario task failed: {e}")))?
 }
 
+#[tauri::command]
+async fn migrate_v1_command(
+    project: serde_json::Value,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    let project = project_from_value(project)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let migrated = migrate_v1_project(&project);
+        let value = serde_json::to_value(&migrated)
+            .map_err(|e| ApiError::internal(format!("serialize migrated project: {e}")))?;
+        Ok(ApiEnvelope::new(value))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("migrate task failed: {e}")))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -190,7 +205,8 @@ pub fn run() {
             load_project_command,
             delete_project_command,
             validate_v2_project_command,
-            run_v2_scenario_command
+            run_v2_scenario_command,
+            migrate_v1_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
