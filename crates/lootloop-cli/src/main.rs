@@ -14,7 +14,9 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+
+const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -31,6 +33,7 @@ enum Command {
     Validate {
         path: String,
     },
+    Schema,
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -39,6 +42,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     };
     match first.as_str() {
         "--help" | "-h" | "help" => return Ok(Command::Help),
+        "schema" => {
+            if args.len() != 1 {
+                return Err("schema takes no arguments".to_string());
+            }
+            return Ok(Command::Schema);
+        }
         "run" | "exact" | "validate" => {}
         other => return Err(format!("unknown command {other}")),
     }
@@ -257,6 +266,10 @@ fn main() -> ExitCode {
         } => run_command(path, scenario, *seed),
         Command::Exact { path, scenario } => exact_command(path, scenario),
         Command::Validate { path } => validate_command(path),
+        Command::Schema => {
+            println!("{SCHEMA_V2}");
+            return ExitCode::from(EXIT_OK);
+        }
     };
     match outcome {
         Ok(json) => {
@@ -330,6 +343,17 @@ mod tests {
             "1".to_string(),
         ];
         assert!(parse_args(&args).is_err());
+    }
+
+    #[test]
+    fn schema_asset_is_valid_json_with_v2_const() {
+        let value: serde_json::Value = serde_json::from_str(SCHEMA_V2).unwrap();
+        assert_eq!(value["properties"]["schema_version"]["const"], 2);
+        assert_eq!(
+            parse_args(&["schema".to_string()]).unwrap(),
+            Command::Schema
+        );
+        assert!(parse_args(&["schema".to_string(), "x".to_string()]).is_err());
     }
 
     #[test]

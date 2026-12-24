@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lootloop-project-v2",
+  "title": "LootLoop project file v2",
+  "type": "object",
+  "required": ["schema_version", "project"],
+  "properties": {
+    "schema_version": { "const": 2 },
+    "project": { "$ref": "#/$defs/project" }
+  },
+  "$defs": {
+    "project": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
+        "categories": { "type": "array", "items": { "$ref": "#/$defs/category" } },
+        "variables": { "type": "array", "items": { "$ref": "#/$defs/variable" } },
+        "curves": { "type": "array", "items": { "$ref": "#/$defs/curve" } },
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/source" } },
+        "profiles": { "type": "array", "items": { "$ref": "#/$defs/profile" } },
+        "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category_id": { "type": "string" },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "anyOf": [
+              { "required": ["literal"] },
+              { "required": ["formula"] }
+            ]
+          }
+        }
+      }
+    },
+    "category": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "variable": {
+      "type": "object",
+      "required": ["id", "role", "kind"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "role": { "enum": ["input", "derived", "state"] },
+        "kind": { "enum": ["number", "boolean", "choice"] },
+        "default": { "description": "number, boolean, or string; required unless role is derived; forbidden for derived" },
+        "formula": { "type": "string", "description": "required for derived; max 500 chars" },
+        "options": { "type": "array", "items": { "type": "string" } },
+        "updates": { "type": "array", "items": { "$ref": "#/$defs/stateUpdate" } },
+        "reset_when": { "type": "string" },
+        "reset_run_start": { "type": "boolean" }
+      }
+    },
+    "stateUpdate": {
+      "type": "object",
+      "required": ["on", "effect"],
+      "properties": {
+        "on": { "enum": ["attempt", "success", "failure"] },
+        "effect": { "$ref": "#/$defs/effect" }
+      }
+    },
+    "curve": {
+      "type": "object",
+      "required": ["id", "points", "interpolation"],
+      "properties": {
+        "id": { "type": "string" },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          }
+        },
+        "interpolation": { "enum": ["step", "linear"] }
+      }
+    },
+    "formulaOrValue": {
+      "description": "A finite number literal, or a formula string (max 500 chars, depth 32, nodes 200).",
+      "anyOf": [{ "type": "number" }, { "type": "string" }]
+    },
+    "source": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": {
+          "enum": [
+            "chance",
+            "integer_range",
+            "decimal_range",
+            "dice",
+            "weighted_single",
+            "independent_rolls",
+            "multiple_weighted"
+          ]
+        },
+        "condition": { "type": "string" },
+        "probability": { "$ref": "#/$defs/formulaOrValue" },
+        "min": { "$ref": "#/$defs/formulaOrValue" },
+        "max": { "$ref": "#/$defs/formulaOrValue" },
+        "count": { "$ref": "#/$defs/formulaOrValue" },
+        "sides": { "$ref": "#/$defs/formulaOrValue" },
+        "modifier": { "$ref": "#/$defs/formulaOrValue" },
+        "keep": {
+          "type": "object",
+          "required": ["mode", "count"],
+          "properties": {
+            "mode": { "enum": ["none", "highest", "lowest"] },
+            "count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "target": { "$ref": "#/$defs/formulaOrValue" },
+        "draws": { "$ref": "#/$defs/formulaOrValue" },
+        "replacement": { "type": "boolean" },
+        "outcomes": { "type": "array", "items": { "$ref": "#/$defs/outcome" } }
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string" },
+        "enabled": { "type": "boolean", "default": true },
+        "condition": { "type": "string" },
+        "item_id": { "type": "string" },
+        "weight": { "$ref": "#/$defs/formulaOrValue" },
+        "probability": { "$ref": "#/$defs/formulaOrValue" },
+        "quantity": {
+          "type": "object",
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "effects": { "type": "array", "items": { "$ref": "#/$defs/effect" } }
+      }
+    },
+    "effect": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "enum": ["add", "subtract", "multiply", "set", "grant_item", "trigger_source"]
+        },
+        "variable": { "type": "string" },
+        "value": { "$ref": "#/$defs/formulaOrValue" },
+        "item": { "type": "string" },
+        "quantity": {
+          "anyOf": [
+            { "$ref": "#/$defs/formulaOrValue" },
+            {
+              "type": "object",
+              "required": ["min", "max"],
+              "properties": {
+                "min": { "$ref": "#/$defs/formulaOrValue" },
+                "max": { "$ref": "#/$defs/formulaOrValue" }
+              }
+            }
+          ]
+        },
+        "source": { "type": "string" }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "inputs": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["id", "source_id"],
+      "properties": {
+        "id": { "type": "string" },
+        "source_id": { "type": "string" },
+        "profile_id": { "type": "string" },
+        "inputs": { "type": "object", "additionalProperties": true },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "hours": { "type": "number" },
+        "attempts_per_hour": { "type": "number" },
+        "track_variable": { "type": "string" },
+        "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } }
+      }
+    },
+    "stopCondition": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["attempts", "level_reached", "item_obtained"] },
+        "count": { "type": "integer", "minimum": 0 },
+        "variable": { "type": "string" },
+        "value": { "type": "number" },
+        "item": { "type": "string" },
+        "quantity": { "type": "number" }
+      }
+    }
+  }
+}
