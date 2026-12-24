@@ -52,8 +52,9 @@ pub use model_v2::{
 pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 pub use rng::SeededRng;
 pub use scenarios::{
-    RunResult, ScenarioDef, StopCondition, SweepRow, SweepSpec, merged_inputs, run_repeated,
-    run_scenario, run_scenario_cancellable, run_sweep, validate_effect_targets,
+    RepeatedRuns, RunResult, ScenarioDef, StopCondition, SweepRow, SweepSpec, merged_inputs,
+    run_repeated, run_repeated_cancellable, run_scenario, run_scenario_cancellable, run_sweep,
+    validate_effect_targets,
 };
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{

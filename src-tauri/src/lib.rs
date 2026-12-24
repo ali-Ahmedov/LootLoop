@@ -4,8 +4,8 @@ use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
     evaluate_assertions, exact_summary, migrate_v1_project_with_report, parse_project_v2,
-    project_from_value, run_simulation, scenario_report_cancellable, scenario_report_multi,
-    validate_project_v2,
+    project_from_value, run_simulation, scenario_report_cancellable,
+    scenario_report_multi_cancellable, validate_project_v2,
 };
 use lootloop_core::CoreError;
 use lootloop_core::model::Project;
@@ -178,7 +178,7 @@ async fn run_v2_scenario_command(
         };
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         let report = if runs > 1 {
-            scenario_report_multi(&project, scenario, seed, runs)
+            scenario_report_multi_cancellable(&project, scenario, seed, runs, cancel_flag())
         } else {
             scenario_report_cancellable(&project, scenario, seed, cancel_flag())
         }

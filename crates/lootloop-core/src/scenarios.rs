@@ -358,15 +358,53 @@ fn run_scenario_inner(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepeatedRuns {
+    pub base_seed: u64,
+    pub runs: u64,
+}
+
 pub fn run_repeated(
     sources: &[SourceDef],
     scenario: &ScenarioDef,
     defs: &[VariableDef],
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
-    base_seed: u64,
-    runs: u64,
+    params: RepeatedRuns,
 ) -> Result<Vec<RunResult>> {
+    run_repeated_inner(sources, scenario, defs, profiles, curves, params, None)
+}
+
+pub fn run_repeated_cancellable(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    params: RepeatedRuns,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<RunResult>> {
+    run_repeated_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        params,
+        Some(cancel),
+    )
+}
+
+fn run_repeated_inner(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    params: RepeatedRuns,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<RunResult>> {
+    let RepeatedRuns { base_seed, runs } = params;
     if runs == 0 {
         return Err(validation(
             &scenario.id,
@@ -376,14 +414,19 @@ pub fn run_repeated(
     let mut results = Vec::with_capacity(runs as usize);
     for index in 0..runs {
         let mut rng = SeededRng::new(base_seed.wrapping_add(index));
-        results.push(run_scenario(
-            sources,
-            scenario,
-            defs,
-            profiles,
-            curves.clone(),
-            &mut rng,
-        )?);
+        let result = match cancel {
+            Some(flag) => run_scenario_cancellable(
+                sources,
+                scenario,
+                defs,
+                profiles,
+                curves.clone(),
+                &mut rng,
+                flag,
+            )?,
+            None => run_scenario(sources, scenario, defs, profiles, curves.clone(), &mut rng)?,
+        };
+        results.push(result);
     }
     Ok(results)
 }
@@ -831,8 +874,10 @@ mod tests {
             &defs,
             &[],
             HashMap::new(),
-            10,
-            3,
+            RepeatedRuns {
+                base_seed: 10,
+                runs: 3,
+            },
         )
         .unwrap();
         let second = run_repeated(
@@ -841,8 +886,10 @@ mod tests {
             &defs,
             &[],
             HashMap::new(),
-            10,
-            3,
+            RepeatedRuns {
+                base_seed: 10,
+                runs: 3,
+            },
         )
         .unwrap();
         assert_eq!(first, second);
@@ -854,8 +901,10 @@ mod tests {
                 &defs,
                 &[],
                 HashMap::new(),
-                10,
-                0,
+                RepeatedRuns {
+                    base_seed: 10,
+                    runs: 0,
+                },
             )
             .is_err()
         );
