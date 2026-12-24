@@ -163,6 +163,44 @@ impl FormulaOrValue {
     }
 }
 
+pub const RESERVED_NAMES: &[&str] = &[
+    "true",
+    "false",
+    "and",
+    "or",
+    "not",
+    "if",
+    "min",
+    "max",
+    "clamp",
+    "floor",
+    "ceil",
+    "round",
+    "abs",
+    "sqrt",
+    "pow",
+    "log",
+    "exp",
+    "roll_value",
+    "roll_kept",
+    "success",
+    "critical_success",
+    "critical_failure",
+    "selected_outcome",
+];
+
+pub fn is_valid_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return false;
+    }
+    !RESERVED_NAMES.contains(&name)
+}
+
 pub struct EvalContext {
     defs: HashMap<String, VariableDef>,
     values: HashMap<String, Value>,
@@ -184,6 +222,13 @@ impl EvalContext {
 
     pub fn validate(&self) -> FormulaResult<()> {
         for def in self.defs.values() {
+            if !is_valid_identifier(&def.id) {
+                return Err(FormulaError::TypeMismatch {
+                    expected: "identifier matching [A-Za-z_][A-Za-z0-9_]* and not reserved"
+                        .to_string(),
+                    found: def.id.clone(),
+                });
+            }
             match def.role {
                 VarRole::Derived => {
                     if def.formula.is_none() {
@@ -437,6 +482,27 @@ mod tests {
             c.resolve("missing"),
             Err(FormulaError::UnknownName(_))
         ));
+    }
+
+    #[test]
+    fn identifier_validation_rules() {
+        assert!(is_valid_identifier("level"));
+        assert!(is_valid_identifier("_xp2"));
+        assert!(!is_valid_identifier("player-level"));
+        assert!(!is_valid_identifier("2level"));
+        assert!(!is_valid_identifier(""));
+        assert!(!is_valid_identifier("if"));
+        assert!(!is_valid_identifier("success"));
+
+        let c = ctx(
+            vec![VariableDef::input(
+                "player-level",
+                VarKind::Number,
+                Value::Num(1.0),
+            )],
+            &[],
+        );
+        assert!(c.validate().is_err());
     }
 
     #[test]

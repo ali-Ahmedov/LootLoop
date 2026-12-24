@@ -77,6 +77,12 @@ pub const SCHEMA_VERSION_V2: u32 = 2;
 pub fn curves_map(defs: &[CurveDef]) -> Result<HashMap<String, Curve>> {
     let mut map: HashMap<String, Curve> = HashMap::new();
     for def in defs {
+        if !crate::variables::is_valid_identifier(&def.id) {
+            return Err(CoreError::Validation(format!(
+                "curve id {} is not a valid identifier",
+                def.id
+            )));
+        }
         if def.points.is_empty() {
             return Err(CoreError::Validation(format!(
                 "curve {} has no points",

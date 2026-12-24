@@ -66,4 +66,7 @@ pub use sources::{
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;
-pub use variables::{EvalContext, FormulaOrValue, UpdateTrigger, VarKind, VarRole, VariableDef};
+pub use variables::{
+    EvalContext, FormulaOrValue, RESERVED_NAMES, UpdateTrigger, VarKind, VarRole, VariableDef,
+    is_valid_identifier,
+};

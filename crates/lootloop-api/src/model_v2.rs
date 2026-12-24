@@ -103,7 +103,37 @@ pub fn scenario_report(
     }))
 }
 
+fn sanitize_variable_id(raw: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    let mut cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        cleaned = format!("_{cleaned}");
+    }
+    if lootloop_core::is_valid_identifier(&cleaned) && !taken.contains(&cleaned) {
+        taken.insert(cleaned.clone());
+        return cleaned;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{cleaned}_{suffix}");
+        if lootloop_core::is_valid_identifier(&candidate) && !taken.contains(&candidate) {
+            taken.insert(candidate.clone());
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
+    let mut taken_ids = std::collections::HashSet::new();
     ProjectV2 {
         id: v1.id.clone(),
         name: v1.name.clone(),
@@ -128,18 +158,21 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
         variables: v1
             .variables
             .iter()
-            .map(|variable| match &variable.value {
-                VariableValue::Numeric(n) => {
-                    VariableDef::input(&variable.id, VarKind::Number, FormulaValue::Num(*n))
-                }
-                VariableValue::Tag(tag) => {
-                    let mut def = VariableDef::input(
-                        &variable.id,
-                        VarKind::Choice,
-                        FormulaValue::Choice(tag.clone()),
-                    );
-                    def.options = vec![tag.clone()];
-                    def
+            .map(|variable| {
+                let id = sanitize_variable_id(&variable.id, &mut taken_ids);
+                match &variable.value {
+                    VariableValue::Numeric(n) => {
+                        VariableDef::input(&id, VarKind::Number, FormulaValue::Num(*n))
+                    }
+                    VariableValue::Tag(tag) => {
+                        let mut def = VariableDef::input(
+                            &id,
+                            VarKind::Choice,
+                            FormulaValue::Choice(tag.clone()),
+                        );
+                        def.options = vec![tag.clone()];
+                        def
+                    }
                 }
             })
             .collect(),
@@ -494,6 +527,13 @@ mod tests {
             .unwrap();
         assert_eq!(sword.item_id.as_deref(), Some("sword"));
         assert_eq!(sword.weight, Some(FormulaOrValue::literal(1.0)));
+        assert!(
+            project
+                .variables
+                .iter()
+                .all(|v| lootloop_core::is_valid_identifier(&v.id))
+        );
+        assert!(project.variables.iter().any(|v| v.id == "player_level"));
         let season = project.variables.iter().find(|v| v.id == "season").unwrap();
         assert_eq!(season.kind, VarKind::Choice);
         assert_eq!(season.options, vec!["winter".to_string()]);
