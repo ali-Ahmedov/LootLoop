@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::formula::{Curve, FormulaError, FormulaResult, Value, eval_formula};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,50 @@ impl VariableDef {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FormulaOrValue {
+    Literal(f64),
+    Formula(String),
+}
+
+impl FormulaOrValue {
+    pub fn literal(value: f64) -> Self {
+        FormulaOrValue::Literal(value)
+    }
+
+    pub fn formula(text: &str) -> Self {
+        FormulaOrValue::Formula(text.to_string())
+    }
+
+    pub fn is_formula(&self) -> bool {
+        matches!(self, FormulaOrValue::Formula(_))
+    }
+
+    pub fn resolve(&self, ctx: &EvalContext) -> FormulaResult<Value> {
+        match self {
+            FormulaOrValue::Literal(v) => {
+                if v.is_finite() {
+                    Ok(Value::Num(*v))
+                } else {
+                    Err(FormulaError::Overflow(
+                        "numeric literal is not finite".to_string(),
+                    ))
+                }
+            }
+            FormulaOrValue::Formula(text) => ctx.eval(text),
+        }
+    }
+
+    pub fn resolve_number(&self, ctx: &EvalContext) -> FormulaResult<f64> {
+        let value = self.resolve(ctx)?;
+        value.as_num().ok_or_else(|| FormulaError::TypeMismatch {
+            expected: "number".to_string(),
+            found: value.type_name().to_string(),
+        })
+    }
+}
+
 pub struct EvalContext {
     defs: HashMap<String, VariableDef>,
     values: HashMap<String, Value>,
@@ -150,6 +196,12 @@ impl EvalContext {
     pub fn resolve(&self, name: &str) -> FormulaResult<Value> {
         let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
         self.resolve_inner(name, &visiting)
+    }
+
+    pub fn eval(&self, text: &str) -> FormulaResult<Value> {
+        let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+        let resolver = |name: &str| self.resolve_inner(name, &visiting);
+        eval_formula(text, &resolver, &self.curves)
     }
 
     fn resolve_inner(
@@ -288,5 +340,40 @@ mod tests {
             c.resolve("missing"),
             Err(FormulaError::UnknownName(_))
         ));
+    }
+
+    #[test]
+    fn formula_or_value_resolves_literal_and_formula() {
+        let c = ctx(
+            vec![
+                VariableDef::input("base_price", VarKind::Number, Value::Num(250.0)),
+                VariableDef::derived("sell_value", VarKind::Number, "round(base_price * 1.5)"),
+            ],
+            &[],
+        );
+        assert_eq!(
+            FormulaOrValue::literal(9.0).resolve_number(&c).unwrap(),
+            9.0
+        );
+        assert_eq!(
+            FormulaOrValue::formula("sell_value + 25")
+                .resolve_number(&c)
+                .unwrap(),
+            400.0
+        );
+        assert!(!FormulaOrValue::literal(1.0).is_formula());
+        assert!(FormulaOrValue::formula("1").is_formula());
+        assert!(FormulaOrValue::literal(f64::NAN).resolve(&c).is_err());
+        assert!(FormulaOrValue::formula("true").resolve_number(&c).is_err());
+        assert!(FormulaOrValue::formula("missing + 1").resolve(&c).is_err());
+    }
+
+    #[test]
+    fn formula_or_value_serde_round_trip() {
+        let literal: FormulaOrValue = serde_json::from_str("250").unwrap();
+        assert_eq!(literal, FormulaOrValue::Literal(250.0));
+        let formula: FormulaOrValue = serde_json::from_str("\"base_price * 1.5\"").unwrap();
+        assert_eq!(formula, FormulaOrValue::formula("base_price * 1.5"));
+        assert_eq!(serde_json::to_string(&literal).unwrap(), "250.0");
     }
 }

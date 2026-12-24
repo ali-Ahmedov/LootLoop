@@ -11,7 +11,7 @@ pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
 pub use lootloop_core::{
     Assertion, AssertionComparison, AssertionResult, AssertionTarget, ComparisonResult, DiceRoll,
-    DiceSpec, EvalContext, FormulaError, KeepMode, VarKind, VarRole, VariableDef,
+    DiceSpec, EvalContext, FormulaError, FormulaOrValue, KeepMode, VarKind, VarRole, VariableDef,
     exact_success_probability, roll_chance, roll_decimal_range, roll_dice, roll_integer_range,
 };
 pub use simulation::{

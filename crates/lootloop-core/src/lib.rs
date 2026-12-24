@@ -42,4 +42,4 @@ pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
-pub use variables::{EvalContext, VarKind, VarRole, VariableDef};
+pub use variables::{EvalContext, FormulaOrValue, VarKind, VarRole, VariableDef};
