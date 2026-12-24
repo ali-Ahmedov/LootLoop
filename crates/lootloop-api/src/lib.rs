@@ -15,8 +15,9 @@ pub use lootloop_core::{
     ComparisonResult, CurveDef, CurvePoint, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError,
     FormulaOrValue, GrantQuantity, ItemPropertyValue, ItemV2, KeepMode, OutcomeDef, ProfileDef,
     ProjectV2, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition,
-    UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, exact_success_probability,
-    roll_chance, roll_decimal_range, roll_dice, roll_integer_range, run_scenario, validate_sources,
+    UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, curves_map,
+    exact_source_success_probability, exact_success_probability, roll_chance, roll_decimal_range,
+    roll_dice, roll_integer_range, run_scenario, validate_sources,
 };
 pub use model_v2::parse_project_v2;
 pub use simulation::{

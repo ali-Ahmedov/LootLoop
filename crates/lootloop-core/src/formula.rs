@@ -796,6 +796,23 @@ pub fn eval(
     }
 }
 
+pub fn collect_variables(ast: &Ast, out: &mut Vec<String>) {
+    match ast {
+        Ast::Variable(name) => out.push(name.clone()),
+        Ast::Neg(inner) | Ast::Not(inner) => collect_variables(inner, out),
+        Ast::Binary { left, right, .. } => {
+            collect_variables(left, out);
+            collect_variables(right, out);
+        }
+        Ast::Call { args, .. } => {
+            for arg in args {
+                collect_variables(arg, out);
+            }
+        }
+        Ast::Number(_) | Ast::Bool(_) | Ast::Choice(_) => {}
+    }
+}
+
 pub fn eval_formula(
     text: &str,
     vars: &dyn Fn(&str) -> FormulaResult<Value>,

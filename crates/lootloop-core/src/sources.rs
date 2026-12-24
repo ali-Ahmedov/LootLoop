@@ -9,7 +9,7 @@ use crate::model::{Outcome as V1Outcome, QuantityRange, RewardTable, SelectionCo
 use crate::ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 use crate::rng::SeededRng;
 use crate::selection::attempt as v1_attempt;
-use crate::variables::{EvalContext, FormulaOrValue};
+use crate::variables::{EvalContext, FormulaOrValue, VarRole, VariableDef};
 
 pub const MAX_TRIGGER_DEPTH: usize = 8;
 
@@ -248,6 +248,228 @@ pub fn attempt_source(
     attempt_inner(sources, entry_id, ctx, state, rng, 0)
 }
 
+fn names_read_state(
+    names: &[String],
+    defs: &[VariableDef],
+    visited: &mut std::collections::HashSet<String>,
+) -> bool {
+    for name in names {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        let Some(def) = defs.iter().find(|d| &d.id == name) else {
+            continue;
+        };
+        if def.role == VarRole::State {
+            return true;
+        }
+        if def.role == VarRole::Derived
+            && let Some(formula) = &def.formula
+            && let Ok(ast) = crate::formula::parse(formula)
+        {
+            let mut inner = Vec::new();
+            crate::formula::collect_variables(&ast, &mut inner);
+            if names_read_state(&inner, defs, visited) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn field_reads_state(field: &FormulaOrValue, defs: &[VariableDef]) -> bool {
+    let FormulaOrValue::Formula(text) = field else {
+        return false;
+    };
+    let Ok(ast) = crate::formula::parse(text) else {
+        return false;
+    };
+    let mut vars = Vec::new();
+    crate::formula::collect_variables(&ast, &mut vars);
+    names_read_state(&vars, defs, &mut std::collections::HashSet::new())
+}
+
+fn text_reads_state(text: &str, defs: &[VariableDef]) -> bool {
+    field_reads_state(&FormulaOrValue::formula(text), defs)
+}
+
+fn unsupported_exact(entry_id: &str, reason: &str) -> CoreError {
+    CoreError::Unsupported(format!(
+        "exact success probability for source {entry_id}: {reason}"
+    ))
+}
+
+pub fn exact_source_success_probability(
+    sources: &[SourceDef],
+    entry_id: &str,
+    defs: &[VariableDef],
+    ctx: &EvalContext,
+) -> Result<f64> {
+    let source = sources
+        .iter()
+        .find(|s| s.id == entry_id)
+        .ok_or_else(|| validation(entry_id, "unknown source".to_string()))?;
+    let empty_state: HashMap<String, Value> = HashMap::new();
+    let empty_roll: HashMap<String, Value> = HashMap::new();
+    if let Some(condition) = &source.condition {
+        if text_reads_state(condition, defs) {
+            return Err(unsupported_exact(entry_id, "condition reads state"));
+        }
+        if !eval_bool(ctx, &empty_state, &empty_roll, entry_id, condition)? {
+            return Ok(0.0);
+        }
+    }
+    match source.kind {
+        SourceKind::Chance => {
+            let field = required(&source.probability, entry_id, "probability")?;
+            if field_reads_state(field, defs) {
+                return Err(unsupported_exact(entry_id, "probability reads state"));
+            }
+            let p = eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+            if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(validation(
+                    entry_id,
+                    format!("chance probability {p} outside [0, 1]"),
+                ));
+            }
+            Ok(p)
+        }
+        SourceKind::IntegerRange | SourceKind::DecimalRange => {
+            for field in [&source.min, &source.max] {
+                let field = required(field, entry_id, "range bound")?;
+                if field_reads_state(field, defs) {
+                    return Err(unsupported_exact(entry_id, "range bounds read state"));
+                }
+                eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+            }
+            Ok(1.0)
+        }
+        SourceKind::Dice => {
+            let resolve_int = |field: &FormulaOrValue, name: &str| -> Result<i64> {
+                if field_reads_state(field, defs) {
+                    return Err(unsupported_exact(entry_id, &format!("{name} reads state")));
+                }
+                as_int(
+                    eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?,
+                    entry_id,
+                    name,
+                )
+            };
+            let count_f = required(&source.dice_count, entry_id, "dice_count")?;
+            let sides_f = required(&source.dice_sides, entry_id, "dice_sides")?;
+            let count = resolve_int(count_f, "dice_count")?;
+            let sides = resolve_int(sides_f, "dice_sides")?;
+            let modifier = match &source.dice_modifier {
+                Some(field) => resolve_int(field, "dice_modifier")?,
+                None => 0,
+            };
+            let target_field = required(&source.target, entry_id, "target")?;
+            let target = resolve_int(target_field, "target")?;
+            if count < 0 || count > u32::MAX as i64 || sides < 0 || sides > u32::MAX as i64 {
+                return Err(validation(
+                    entry_id,
+                    "dice count/sides out of range".to_string(),
+                ));
+            }
+            let mut spec = DiceSpec::new(count as u32, sides as u32, modifier);
+            spec.keep_mode = source.keep_mode;
+            spec.keep_count = source.keep_count.unwrap_or(count as u32);
+            spec.target = Some(target);
+            crate::dice::exact_success_probability(&spec)
+                .map_err(|e| validation(entry_id, e.to_string()))
+        }
+        SourceKind::WeightedSingle => {
+            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            if table.outcomes.iter().any(|o| o.enabled && o.weight > 0.0) {
+                Ok(1.0)
+            } else {
+                Err(unsupported_exact(
+                    entry_id,
+                    "no enabled outcome with positive weight",
+                ))
+            }
+        }
+        SourceKind::IndependentRolls | SourceKind::MultipleWeighted => Err(unsupported_exact(
+            entry_id,
+            "exact any-grant probability not implemented for this kind yet",
+        )),
+    }
+}
+
+fn build_reward_table(
+    source: &SourceDef,
+    ctx: &EvalContext,
+    state: &HashMap<String, Value>,
+    roll: &HashMap<String, Value>,
+    entry_id: &str,
+) -> Result<RewardTable> {
+    let mut v1_outcomes = Vec::new();
+    for outcome in &source.outcomes {
+        if !outcome.enabled {
+            continue;
+        }
+        let Some(item_id) = &outcome.item_id else {
+            return Err(validation(
+                entry_id,
+                format!("table outcome {} missing item_id", outcome.id),
+            ));
+        };
+        let weight = match &outcome.weight {
+            Some(field) => eval_num(ctx, state, roll, entry_id, field)?,
+            None => 1.0,
+        };
+        let probability = match &outcome.probability {
+            Some(field) => Some(eval_num(ctx, state, roll, entry_id, field)?),
+            None => None,
+        };
+        v1_outcomes.push(V1Outcome {
+            id: outcome.id.clone(),
+            item_id: item_id.clone(),
+            weight,
+            probability,
+            quantity: outcome.quantity.unwrap_or(QuantityRange { min: 1, max: 1 }),
+            enabled: true,
+        });
+    }
+    let selection = match source.kind {
+        SourceKind::WeightedSingle => SelectionConfig::WeightedSingle,
+        SourceKind::IndependentRolls => SelectionConfig::IndependentRolls,
+        _ => {
+            let draws = match &source.draws {
+                Some(field) => {
+                    let n = as_int(
+                        eval_num(ctx, state, roll, entry_id, field)?,
+                        entry_id,
+                        "draws",
+                    )?;
+                    if n < 0 {
+                        return Err(validation(
+                            entry_id,
+                            "draws must be non-negative".to_string(),
+                        ));
+                    }
+                    QuantityRange {
+                        min: n as u32,
+                        max: n as u32,
+                    }
+                }
+                None => QuantityRange { min: 1, max: 1 },
+            };
+            SelectionConfig::MultipleWeighted {
+                draws,
+                replacement: source.replacement.unwrap_or(false),
+            }
+        }
+    };
+    let table = RewardTable {
+        id: source.id.clone(),
+        name: source.id.clone(),
+        selection,
+        outcomes: v1_outcomes,
+    };
+    Ok(table)
+}
+
 fn attempt_inner(
     sources: &[SourceDef],
     entry_id: &str,
@@ -417,70 +639,7 @@ fn attempt_inner(
         SourceKind::WeightedSingle
         | SourceKind::IndependentRolls
         | SourceKind::MultipleWeighted => {
-            let mut v1_outcomes = Vec::new();
-            for outcome in &source.outcomes {
-                if !outcome.enabled {
-                    continue;
-                }
-                let Some(item_id) = &outcome.item_id else {
-                    return Err(validation(
-                        entry_id,
-                        format!("table outcome {} missing item_id", outcome.id),
-                    ));
-                };
-                let weight = match &outcome.weight {
-                    Some(field) => eval_num(ctx, state, &roll, entry_id, field)?,
-                    None => 1.0,
-                };
-                let probability = match &outcome.probability {
-                    Some(field) => Some(eval_num(ctx, state, &roll, entry_id, field)?),
-                    None => None,
-                };
-                v1_outcomes.push(V1Outcome {
-                    id: outcome.id.clone(),
-                    item_id: item_id.clone(),
-                    weight,
-                    probability,
-                    quantity: outcome.quantity.unwrap_or(QuantityRange { min: 1, max: 1 }),
-                    enabled: true,
-                });
-            }
-            let selection = match source.kind {
-                SourceKind::WeightedSingle => SelectionConfig::WeightedSingle,
-                SourceKind::IndependentRolls => SelectionConfig::IndependentRolls,
-                _ => {
-                    let draws = match &source.draws {
-                        Some(field) => {
-                            let n = as_int(
-                                eval_num(ctx, state, &roll, entry_id, field)?,
-                                entry_id,
-                                "draws",
-                            )?;
-                            if n < 0 {
-                                return Err(validation(
-                                    entry_id,
-                                    "draws must be non-negative".to_string(),
-                                ));
-                            }
-                            QuantityRange {
-                                min: n as u32,
-                                max: n as u32,
-                            }
-                        }
-                        None => QuantityRange { min: 1, max: 1 },
-                    };
-                    SelectionConfig::MultipleWeighted {
-                        draws,
-                        replacement: source.replacement.unwrap_or(false),
-                    }
-                }
-            };
-            let table = RewardTable {
-                id: source.id.clone(),
-                name: source.id.clone(),
-                selection,
-                outcomes: v1_outcomes,
-            };
+            let table = build_reward_table(source, ctx, state, &roll, entry_id)?;
             let grants =
                 v1_attempt(&table, rng).map_err(|e| validation(entry_id, e.to_string()))?;
             let table_success = !grants.is_empty();
@@ -953,6 +1112,48 @@ mod tests {
         let rate = sword_grants / trials as f64;
         assert!((0.007..=0.014).contains(&rate), "sword rate {rate}");
         assert_eq!(state["swords_seen"].as_num().unwrap(), sword_grants);
+    }
+
+    #[test]
+    fn exact_probabilities_for_chance_range_and_dice() {
+        let defs = vec![
+            VariableDef::input("level", VarKind::Number, Value::Num(3.0)),
+            VariableDef::derived(
+                "pity_chance",
+                VarKind::Number,
+                "min(0.05 + 0.05 * counter_since_drop, 1)",
+            ),
+            VariableDef::state("counter_since_drop", VarKind::Number, Value::Num(0.0)),
+        ];
+        let ctx = ctx_with(defs.clone());
+
+        let mut sources = xp_sources();
+        assert_eq!(
+            exact_source_success_probability(&sources, "slime", &defs, &ctx).unwrap(),
+            0.25
+        );
+        assert_eq!(
+            exact_source_success_probability(&sources, "xp-range", &defs, &ctx).unwrap(),
+            1.0
+        );
+
+        sources[0].probability = Some(FormulaOrValue::formula("pity_chance"));
+        assert!(matches!(
+            exact_source_success_probability(&sources, "slime", &defs, &ctx),
+            Err(CoreError::Unsupported(_))
+        ));
+
+        let dice = SourceDef {
+            id: "check".to_string(),
+            kind: SourceKind::Dice,
+            dice_count: Some(FormulaOrValue::literal(1.0)),
+            dice_sides: Some(FormulaOrValue::literal(20.0)),
+            dice_modifier: Some(FormulaOrValue::formula("level")),
+            target: Some(FormulaOrValue::literal(15.0)),
+            ..SourceDef::default()
+        };
+        let p = exact_source_success_probability(&[dice], "check", &defs, &ctx).unwrap();
+        assert!((p - 0.45).abs() < 1e-12, "p {p}");
     }
 
     #[test]

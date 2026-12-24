@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::formula::{Interpolation, Value};
+use crate::error::{CoreError, Result};
+use crate::formula::{Curve, Interpolation, Value};
 use crate::scenarios::ScenarioDef;
 use crate::sources::SourceDef;
 use crate::variables::VariableDef;
@@ -72,3 +73,73 @@ pub struct ProjectV2 {
 }
 
 pub const SCHEMA_VERSION_V2: u32 = 2;
+
+pub fn curves_map(defs: &[CurveDef]) -> Result<HashMap<String, Curve>> {
+    let mut map: HashMap<String, Curve> = HashMap::new();
+    for def in defs {
+        if def.points.is_empty() {
+            return Err(CoreError::Validation(format!(
+                "curve {} has no points",
+                def.id
+            )));
+        }
+        for window in def.points.windows(2) {
+            if window[1].x <= window[0].x {
+                return Err(CoreError::Validation(format!(
+                    "curve {} points must have strictly increasing x",
+                    def.id
+                )));
+            }
+        }
+        let curve = Curve {
+            points: def.points.iter().map(|p| (p.x, p.y)).collect(),
+            interpolation: def.interpolation,
+        };
+        if map.insert(def.id.clone(), curve).is_some() {
+            return Err(CoreError::Validation(format!(
+                "duplicate curve id {}",
+                def.id
+            )));
+        }
+    }
+    Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::variables::EvalContext;
+
+    #[test]
+    fn curves_map_builds_evaluable_curves() {
+        let defs = vec![CurveDef {
+            id: "xp_curve".to_string(),
+            points: vec![
+                CurvePoint { x: 1.0, y: 0.0 },
+                CurvePoint { x: 5.0, y: 100.0 },
+                CurvePoint { x: 10.0, y: 300.0 },
+            ],
+            interpolation: Interpolation::Linear,
+        }];
+        let curves = curves_map(&defs).unwrap();
+        let ctx = EvalContext::new(vec![], HashMap::new(), curves);
+        assert_eq!(ctx.eval("xp_curve(3)").unwrap(), Value::Num(50.0));
+        assert_eq!(ctx.eval("xp_curve(99)").unwrap(), Value::Num(300.0));
+    }
+
+    #[test]
+    fn curves_map_rejects_duplicate_x_and_ids() {
+        let bad_x = vec![CurveDef {
+            id: "c".to_string(),
+            points: vec![CurvePoint { x: 1.0, y: 0.0 }, CurvePoint { x: 1.0, y: 5.0 }],
+            interpolation: Interpolation::Step,
+        }];
+        assert!(curves_map(&bad_x).is_err());
+        let def = CurveDef {
+            id: "c".to_string(),
+            points: vec![CurvePoint { x: 1.0, y: 0.0 }],
+            interpolation: Interpolation::Step,
+        };
+        assert!(curves_map(&[def.clone(), def]).is_err());
+    }
+}
