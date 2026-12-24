@@ -130,6 +130,25 @@ mod tests {
     }
 
     #[test]
+    fn loot_case_runs_from_file() {
+        let project = parse_project_v2(LOOT_CASE).unwrap();
+        let scenario = project.scenarios[0].clone();
+        let mut rng = SeededRng::new(3);
+        let result = run_scenario(
+            &project.sources,
+            &scenario,
+            &project.variables,
+            &project.profiles,
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 100);
+        let granted: f64 = result.grants_total.values().sum();
+        assert!(granted >= 100.0, "total granted {granted}");
+    }
+
+    #[test]
     fn wrong_schema_version_rejected() {
         assert!(parse_project_v2("{\"schema_version\":1,\"project\":{}}").is_err());
         assert!(parse_project_v2("not json").is_err());

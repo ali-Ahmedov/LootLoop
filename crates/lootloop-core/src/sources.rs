@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use crate::dice::{DiceSpec, KeepMode, roll_dice};
 use crate::error::{CoreError, Result};
 use crate::formula::Value;
+use crate::model::{Outcome as V1Outcome, QuantityRange, RewardTable, SelectionConfig};
 use crate::ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 use crate::rng::SeededRng;
+use crate::selection::attempt as v1_attempt;
 use crate::variables::{EvalContext, FormulaOrValue};
 
 pub const MAX_TRIGGER_DEPTH: usize = 8;
@@ -277,7 +279,7 @@ fn attempt_inner(
     }
 
     let mut roll: HashMap<String, Value> = HashMap::new();
-    let (success, roll_value) = match source.kind {
+    let (success, roll_value, table_grants, selected_ids) = match source.kind {
         SourceKind::Chance => {
             let p = eval_num(
                 ctx,
@@ -288,7 +290,12 @@ fn attempt_inner(
             )?;
             let rolled = roll_chance(p, rng).map_err(|e| validation(entry_id, e.to_string()))?;
             roll.insert("success".to_string(), Value::Bool(rolled));
-            (rolled, Some(if rolled { 1.0 } else { 0.0 }))
+            (
+                rolled,
+                Some(if rolled { 1.0 } else { 0.0 }),
+                Vec::new(),
+                Vec::new(),
+            )
         }
         SourceKind::IntegerRange => {
             let min = as_int(
@@ -317,7 +324,7 @@ fn attempt_inner(
                 .map_err(|e| validation(entry_id, e.to_string()))?;
             roll.insert("roll_value".to_string(), Value::Num(value as f64));
             roll.insert("success".to_string(), Value::Bool(true));
-            (true, Some(value as f64))
+            (true, Some(value as f64), Vec::new(), Vec::new())
         }
         SourceKind::DecimalRange => {
             let min = eval_num(
@@ -338,7 +345,7 @@ fn attempt_inner(
                 .map_err(|e| validation(entry_id, e.to_string()))?;
             roll.insert("roll_value".to_string(), Value::Num(value));
             roll.insert("success".to_string(), Value::Bool(true));
-            (true, Some(value))
+            (true, Some(value), Vec::new(), Vec::new())
         }
         SourceKind::Dice => {
             let count = as_int(
@@ -400,16 +407,96 @@ fn attempt_inner(
                 "critical_failure".to_string(),
                 Value::Bool(rolled.critical_failure),
             );
-            (rolled.success.unwrap_or(false), Some(rolled.total as f64))
+            (
+                rolled.success.unwrap_or(false),
+                Some(rolled.total as f64),
+                Vec::new(),
+                Vec::new(),
+            )
         }
         SourceKind::WeightedSingle
         | SourceKind::IndependentRolls
         | SourceKind::MultipleWeighted => {
-            return Err(validation(
-                entry_id,
-                "table source kinds execute via v1 selection; v2 attempt_source does not run them yet"
-                    .to_string(),
-            ));
+            let mut v1_outcomes = Vec::new();
+            for outcome in &source.outcomes {
+                if !outcome.enabled {
+                    continue;
+                }
+                let Some(item_id) = &outcome.item_id else {
+                    return Err(validation(
+                        entry_id,
+                        format!("table outcome {} missing item_id", outcome.id),
+                    ));
+                };
+                let weight = match &outcome.weight {
+                    Some(field) => eval_num(ctx, state, &roll, entry_id, field)?,
+                    None => 1.0,
+                };
+                let probability = match &outcome.probability {
+                    Some(field) => Some(eval_num(ctx, state, &roll, entry_id, field)?),
+                    None => None,
+                };
+                v1_outcomes.push(V1Outcome {
+                    id: outcome.id.clone(),
+                    item_id: item_id.clone(),
+                    weight,
+                    probability,
+                    quantity: outcome.quantity.unwrap_or(QuantityRange { min: 1, max: 1 }),
+                    enabled: true,
+                });
+            }
+            let selection = match source.kind {
+                SourceKind::WeightedSingle => SelectionConfig::WeightedSingle,
+                SourceKind::IndependentRolls => SelectionConfig::IndependentRolls,
+                _ => {
+                    let draws = match &source.draws {
+                        Some(field) => {
+                            let n = as_int(
+                                eval_num(ctx, state, &roll, entry_id, field)?,
+                                entry_id,
+                                "draws",
+                            )?;
+                            if n < 0 {
+                                return Err(validation(
+                                    entry_id,
+                                    "draws must be non-negative".to_string(),
+                                ));
+                            }
+                            QuantityRange {
+                                min: n as u32,
+                                max: n as u32,
+                            }
+                        }
+                        None => QuantityRange { min: 1, max: 1 },
+                    };
+                    SelectionConfig::MultipleWeighted {
+                        draws,
+                        replacement: source.replacement.unwrap_or(false),
+                    }
+                }
+            };
+            let table = RewardTable {
+                id: source.id.clone(),
+                name: source.id.clone(),
+                selection,
+                outcomes: v1_outcomes,
+            };
+            let grants =
+                v1_attempt(&table, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            let table_success = !grants.is_empty();
+            roll.insert("success".to_string(), Value::Bool(table_success));
+            if let Some(first) = grants.first() {
+                roll.insert(
+                    "selected_outcome".to_string(),
+                    Value::Choice(first.outcome_id.clone()),
+                );
+            }
+            let pairs: Vec<(String, f64)> = grants
+                .iter()
+                .map(|g| (g.item_id.clone(), f64::from(g.quantity)))
+                .collect();
+            let ids: Vec<String> = grants.iter().map(|g| g.outcome_id.clone()).collect();
+            (table_success, None, pairs, ids)
         }
     };
 
@@ -419,7 +506,11 @@ fn attempt_inner(
         rng,
         depth,
     };
-    let mut grants: Vec<(String, f64)> = Vec::new();
+    let is_table = matches!(
+        source.kind,
+        SourceKind::WeightedSingle | SourceKind::IndependentRolls | SourceKind::MultipleWeighted
+    );
+    let mut grants: Vec<(String, f64)> = table_grants;
     for outcome in &source.outcomes {
         if !outcome.enabled {
             continue;
@@ -429,6 +520,9 @@ fn attempt_inner(
             None => true,
         };
         if !fires {
+            continue;
+        }
+        if is_table && !selected_ids.iter().any(|id| id == &outcome.id) {
             continue;
         }
         for effect in &outcome.effects {
@@ -793,6 +887,72 @@ mod tests {
         let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
         assert!(outcome.success);
         assert_eq!(state["xp"].as_num().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn weighted_table_source_runs_and_fires_selected_effects_only() {
+        fn table_outcome(
+            id: &str,
+            item: &str,
+            weight: f64,
+            quantity: (u32, u32),
+            effects: Vec<Effect>,
+        ) -> OutcomeDef {
+            OutcomeDef {
+                id: id.to_string(),
+                enabled: true,
+                item_id: Some(item.to_string()),
+                weight: Some(FormulaOrValue::literal(weight)),
+                quantity: Some(crate::model::QuantityRange {
+                    min: quantity.0,
+                    max: quantity.1,
+                }),
+                effects,
+                ..OutcomeDef::default()
+            }
+        }
+        let sources = vec![SourceDef {
+            id: "boss-table".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![
+                table_outcome(
+                    "sword-drop",
+                    "sword",
+                    1.0,
+                    (1, 1),
+                    vec![Effect::Add {
+                        variable: "swords_seen".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    }],
+                ),
+                table_outcome("shield-drop", "shield", 2.0, (1, 1), vec![]),
+                table_outcome("potion-drop", "potion", 9.0, (1, 2), vec![]),
+                table_outcome("gold-drop", "gold-coin", 88.0, (10, 20), vec![]),
+            ],
+            ..SourceDef::default()
+        }];
+        let ctx = ctx_with(vec![VariableDef::state(
+            "swords_seen",
+            VarKind::Number,
+            Value::Num(0.0),
+        )]);
+        let mut state = num_state(&[("swords_seen", 0.0)]);
+        let mut rng = SeededRng::new(99);
+        let trials = 20_000;
+        let mut sword_grants = 0f64;
+        for _ in 0..trials {
+            let outcome =
+                attempt_source(&sources, "boss-table", &ctx, &mut state, &mut rng).unwrap();
+            assert!(outcome.success);
+            for (item, qty) in &outcome.grants {
+                if item == "sword" {
+                    sword_grants += qty;
+                }
+            }
+        }
+        let rate = sword_grants / trials as f64;
+        assert!((0.007..=0.014).contains(&rate), "sword rate {rate}");
+        assert_eq!(state["swords_seen"].as_num().unwrap(), sword_grants);
     }
 
     #[test]
