@@ -1033,12 +1033,19 @@ function App() {
       try {
         const seed = Number(v2Seed);
         const parsedRuns = Number(v2Runs);
-        const runs =
-          Number.isFinite(parsedRuns) &&
-          Math.trunc(parsedRuns) >= 1 &&
-          Math.trunc(parsedRuns) <= 100000
-            ? Math.trunc(parsedRuns)
-            : 1;
+        if (
+          !Number.isFinite(parsedRuns) ||
+          Math.trunc(parsedRuns) < 1 ||
+          Math.trunc(parsedRuns) > 100000
+        ) {
+          setNotice({
+            kind: "error",
+            text: "Runs must be an integer between 1 and 100000",
+          });
+          setV2Busy(false);
+          return;
+        }
+        const runs = Math.trunc(parsedRuns);
         const report = await runV2Scenario(
           v2Json,
           v2ScenarioId,
