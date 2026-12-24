@@ -1186,6 +1186,20 @@ function App() {
             ))}
           </div>
         )}
+        {v2Report !== null && "runs" in v2Report && (
+          <div className="v2-summary">
+            <p>
+              Ran {v2Report.runs} times from seed {v2Report.seed}
+            </p>
+            {Object.entries(v2Report.mean_grants_total).map(
+              ([item, quantity]) => (
+                <p key={item}>
+                  {item}: {quantity} granted on average per run
+                </p>
+              ),
+            )}
+          </div>
+        )}
         {v2Result !== "" && <pre>{v2Result}</pre>}
       </section>
     );
