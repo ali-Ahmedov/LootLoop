@@ -24,6 +24,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "LootLoop contributors",
+    "shortDescription": "Design, simulate, test and compare game loot systems",
+    "longDescription": "LootLoop is an offline-first desktop application for designing, simulating, testing and comparing game loot systems with exact probabilities and seeded Monte Carlo simulation.",
+    "category": "Utility",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
