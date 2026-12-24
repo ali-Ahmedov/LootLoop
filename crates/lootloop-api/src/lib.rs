@@ -24,7 +24,8 @@ pub use lootloop_core::{
     sample_mean, validate_sources,
 };
 pub use model_v2::{
-    migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report, validate_project_v2,
+    migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report, scenario_report_multi,
+    validate_project_v2,
 };
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,

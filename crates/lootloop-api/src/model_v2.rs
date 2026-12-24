@@ -26,19 +26,16 @@ pub fn parse_project_v2(json: &str) -> Result<ProjectV2> {
     Ok(envelope.project)
 }
 
-pub fn scenario_report(
+fn exact_section(
     project: &ProjectV2,
     scenario: &ScenarioDef,
-    seed: u64,
+    ctx: &EvalContext,
 ) -> Result<serde_json::Value> {
-    let curves = curves_map(&project.curves)?;
-    let inputs = merged_inputs(scenario, &project.profiles)?;
-    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
     let mut exact = match exact_source_success_probability(
         &project.sources,
         &scenario.source_id,
         &project.variables,
-        &ctx,
+        ctx,
     ) {
         Ok(p) => serde_json::json!({ "exact_success_probability": p }),
         Err(CoreError::Unsupported(message)) => {
@@ -50,7 +47,7 @@ pub fn scenario_report(
         &project.sources,
         &scenario.source_id,
         &project.variables,
-        &ctx,
+        ctx,
     ) {
         Ok(v) => {
             exact["exact_expected_roll_value"] = serde_json::json!(v);
@@ -60,6 +57,18 @@ pub fn scenario_report(
         }
         Err(e) => return Err(e),
     }
+    Ok(exact)
+}
+
+pub fn scenario_report(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    seed: u64,
+) -> Result<serde_json::Value> {
+    let curves = curves_map(&project.curves)?;
+    let inputs = merged_inputs(scenario, &project.profiles)?;
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
+    let exact = exact_section(project, scenario, &ctx)?;
     let mut rng = SeededRng::new(seed);
     let result = run_scenario(
         &project.sources,
@@ -100,6 +109,59 @@ pub fn scenario_report(
         "grants_total": result.grants_total,
         "final_state": final_state,
         "samples": samples,
+    }))
+}
+
+pub fn scenario_report_multi(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    base_seed: u64,
+    runs: u64,
+) -> Result<serde_json::Value> {
+    let curves = curves_map(&project.curves)?;
+    let inputs = merged_inputs(scenario, &project.profiles)?;
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
+    let exact = exact_section(project, scenario, &ctx)?;
+    let results = lootloop_core::run_repeated(
+        &project.sources,
+        scenario,
+        &project.variables,
+        &project.profiles,
+        curves,
+        base_seed,
+        runs,
+    )?;
+    let mut totals: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    for result in &results {
+        for (item, qty) in &result.grants_total {
+            *totals.entry(item.clone()).or_insert(0.0) += qty;
+        }
+    }
+    let mean_grants: serde_json::Map<String, serde_json::Value> = totals
+        .iter()
+        .map(|(item, total)| (item.clone(), serde_json::json!(total / runs as f64)))
+        .collect();
+    let rows: Vec<serde_json::Value> = results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| {
+            serde_json::json!({
+                "seed": base_seed.wrapping_add(index as u64),
+                "attempts_done": result.attempts_done,
+                "stopped_by": result.stopped_by,
+                "grants_total": result.grants_total,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "project": project.id,
+        "scenario": scenario.id,
+        "source": scenario.source_id,
+        "seed": base_seed,
+        "runs": runs,
+        "exact": exact,
+        "mean_grants_total": mean_grants,
+        "results": rows,
     }))
 }
 
@@ -634,6 +696,17 @@ mod tests {
             assert_eq!(actual.sources.len(), expected.sources.len());
             assert_eq!(actual.scenarios.len(), expected.scenarios.len());
         }
+    }
+
+    #[test]
+    fn scenario_report_multi_aggregates_runs() {
+        let project = parse_project_v2(PITY_CASE).unwrap();
+        let report = scenario_report_multi(&project, &project.scenarios[0], 10, 3).unwrap();
+        assert_eq!(report["runs"], 3);
+        assert_eq!(report["mean_grants_total"]["gem"], 1.0);
+        assert_eq!(report["results"].as_array().unwrap().len(), 3);
+        assert!(report["exact"]["unsupported"].is_string());
+        assert!(scenario_report_multi(&project, &project.scenarios[0], 10, 0).is_err());
     }
 
     #[test]

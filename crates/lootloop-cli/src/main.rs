@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -56,6 +56,7 @@ enum Command {
         path: String,
         scenario: Option<String>,
         seed: u64,
+        runs: u64,
         out: Option<String>,
     },
 }
@@ -147,7 +148,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 attempts = true;
                 i += 1;
             }
-            "--runs" if first == "run" => {
+            "--runs" if first == "run" || first == "report" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--runs requires a value".to_string());
                 };
@@ -228,6 +229,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             path: path.clone(),
             scenario,
             seed,
+            runs,
             out: out_file,
         });
     }
@@ -562,12 +564,17 @@ fn report_command(
     path: &str,
     scenario_id: &Option<String>,
     seed: u64,
+    runs: u64,
     out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
-    let report = lootloop_api::scenario_report(&project, &scenario, seed)
-        .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    let report = if runs > 1 {
+        lootloop_api::scenario_report_multi(&project, &scenario, seed, runs)
+    } else {
+        lootloop_api::scenario_report(&project, &scenario, seed)
+    }
+    .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
     let json = serde_json::to_string(&report).map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
     emit(out, json)
 }
@@ -644,8 +651,9 @@ fn main() -> ExitCode {
             path,
             scenario,
             seed,
+            runs,
             out,
-        } => report_command(path, scenario, *seed, out),
+        } => report_command(path, scenario, *seed, *runs, out),
         Command::Sweep {
             path,
             scenario,
@@ -833,6 +841,7 @@ mod tests {
                 path: "p.json".to_string(),
                 scenario: None,
                 seed: 3,
+                runs: 1,
                 out: None,
             }
         );
