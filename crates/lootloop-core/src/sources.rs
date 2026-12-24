@@ -511,13 +511,12 @@ pub fn exact_source_success_probability(
     }
 }
 
-pub fn exact_table_item_probability(
+fn table_for_exact(
     sources: &[SourceDef],
     entry_id: &str,
-    item_id: &str,
     defs: &[VariableDef],
     ctx: &EvalContext,
-) -> Result<f64> {
+) -> Result<RewardTable> {
     let source = sources
         .iter()
         .find(|s| s.id == entry_id)
@@ -529,7 +528,7 @@ pub fn exact_table_item_probability(
         _ => {
             return Err(validation(
                 entry_id,
-                "exact item probability requires a table source kind".to_string(),
+                "exact table query requires a table source kind".to_string(),
             ));
         }
     }
@@ -550,8 +549,30 @@ pub fn exact_table_item_probability(
     }
     let empty_state: HashMap<String, Value> = HashMap::new();
     let empty_roll: HashMap<String, Value> = HashMap::new();
-    let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+    build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)
+}
+
+pub fn exact_table_item_probability(
+    sources: &[SourceDef],
+    entry_id: &str,
+    item_id: &str,
+    defs: &[VariableDef],
+    ctx: &EvalContext,
+) -> Result<f64> {
+    let table = table_for_exact(sources, entry_id, defs, ctx)?;
     crate::exact::item_probability(&table, item_id).map_err(|e| validation(entry_id, e.to_string()))
+}
+
+pub fn exact_table_expected_quantity(
+    sources: &[SourceDef],
+    entry_id: &str,
+    item_id: &str,
+    defs: &[VariableDef],
+    ctx: &EvalContext,
+) -> Result<f64> {
+    let table = table_for_exact(sources, entry_id, defs, ctx)?;
+    crate::exact::expected_item_quantity(&table, item_id)
+        .map_err(|e| validation(entry_id, e.to_string()))
 }
 
 fn build_reward_table(
@@ -1466,6 +1487,19 @@ mod tests {
         let p = exact_table_item_probability(&sources, "boss-table", "sword", &defs, &ctx).unwrap();
         assert!((p - 0.01).abs() < 1e-12, "p {p}");
         assert!(exact_table_item_probability(&sources, "boss-table", "nope", &defs, &ctx).is_err());
+        let expected_sword =
+            exact_table_expected_quantity(&sources, "boss-table", "sword", &defs, &ctx).unwrap();
+        assert!(
+            (expected_sword - 0.01).abs() < 1e-12,
+            "expected {expected_sword}"
+        );
+        let expected_gold =
+            exact_table_expected_quantity(&sources, "boss-table", "gold-coin", &defs, &ctx)
+                .unwrap();
+        assert!(
+            (expected_gold - 0.88).abs() < 1e-12,
+            "expected {expected_gold}"
+        );
     }
 
     #[test]
