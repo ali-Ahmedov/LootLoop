@@ -292,6 +292,9 @@ mod tests {
     const RPG_PRESET: &str = include_str!("../../../fixtures/v2/presets/rpg-grind.v2.json");
     const GACHA_PRESET: &str = include_str!("../../../fixtures/v2/presets/gacha-pity.v2.json");
     const LOOTER_PRESET: &str = include_str!("../../../fixtures/v2/presets/looter-shooter.v2.json");
+    const PUBLIC_RPG: &str = include_str!("../../../public/presets-v2/rpg-grind.json");
+    const PUBLIC_GACHA: &str = include_str!("../../../public/presets-v2/gacha-pity.json");
+    const PUBLIC_LOOTER: &str = include_str!("../../../public/presets-v2/looter-shooter.json");
 
     #[test]
     fn all_five_worked_cases_parse() {
@@ -616,6 +619,21 @@ mod tests {
         .unwrap();
         assert_eq!(result.attempts_done, 100);
         assert!(result.grants_total["gold-coin"] > 0.0);
+    }
+
+    #[test]
+    fn public_preset_copies_match_fixtures() {
+        for (fixture, public) in [
+            (RPG_PRESET, PUBLIC_RPG),
+            (GACHA_PRESET, PUBLIC_GACHA),
+            (LOOTER_PRESET, PUBLIC_LOOTER),
+        ] {
+            let expected = parse_project_v2(fixture).unwrap();
+            let actual = parse_project_v2(public).unwrap();
+            assert_eq!(actual.id, expected.id);
+            assert_eq!(actual.sources.len(), expected.sources.len());
+            assert_eq!(actual.scenarios.len(), expected.scenarios.len());
+        }
     }
 
     #[test]
