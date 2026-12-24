@@ -1189,6 +1189,11 @@ function App() {
         {v2Report !== null && "runs" in v2Report && (
           <div className="v2-summary">
             <p>
+              {v2Report.exact.exact_success_probability !== undefined
+                ? `Exact success probability: ${v2Report.exact.exact_success_probability}`
+                : "Exact probability unsupported — simulation result"}
+            </p>
+            <p>
               Ran {v2Report.runs} times from seed {v2Report.seed}
             </p>
             {Object.entries(v2Report.mean_grants_total).map(
