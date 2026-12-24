@@ -1,10 +1,10 @@
 use std::process::ExitCode;
 
 use lootloop_api::{
-    EvalContext, ProjectV2, curves_map, exact_source_success_probability, merged_inputs,
-    parse_project_v2, percentile, run_scenario, sample_mean,
+    EvalContext, ProjectV2, SweepSpec, curves_map, exact_source_success_probability, merged_inputs,
+    parse_project_v2, percentile, run_scenario, run_sweep, sample_mean,
 };
-use lootloop_core::SeededRng;
+use lootloop_core::{FormulaValue, SeededRng};
 
 const EXIT_OK: u8 = 0;
 const EXIT_USAGE: u8 = 2;
@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -34,6 +34,13 @@ enum Command {
         path: String,
     },
     Schema,
+    Sweep {
+        path: String,
+        scenario: Option<String>,
+        variable: String,
+        values: Vec<f64>,
+        seed: u64,
+    },
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -48,7 +55,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" => {}
+        "run" | "exact" | "validate" | "sweep" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -62,6 +69,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     let mut scenario = None;
     let mut seed = DEFAULT_SEED;
+    let mut sweep_variable: Option<String> = None;
+    let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -72,7 +81,35 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 scenario = Some(value.clone());
                 i += 2;
             }
-            "--seed" if first == "run" => {
+            "--var" if first == "sweep" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--var requires a value".to_string());
+                };
+                sweep_variable = Some(value.clone());
+                i += 2;
+            }
+            "--values" if first == "sweep" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--values requires a value".to_string());
+                };
+                let mut parsed = Vec::new();
+                for part in value.split(',') {
+                    let number: f64 = part
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("invalid sweep value {part}"))?;
+                    if !number.is_finite() {
+                        return Err(format!("invalid sweep value {part}"));
+                    }
+                    parsed.push(number);
+                }
+                if parsed.is_empty() {
+                    return Err("--values must list at least one value".to_string());
+                }
+                sweep_values = Some(parsed);
+                i += 2;
+            }
+            "--seed" if first == "run" || first == "sweep" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
                 };
@@ -83,6 +120,18 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    if first == "sweep" {
+        let (Some(variable), Some(values)) = (sweep_variable, sweep_values) else {
+            return Err("sweep requires --var NAME and --values V1,V2,...".to_string());
+        };
+        return Ok(Command::Sweep {
+            path: path.clone(),
+            scenario,
+            variable,
+            values,
+            seed,
+        });
     }
     if first == "run" {
         Ok(Command::Run {
@@ -200,6 +249,53 @@ fn exact_command(path: &str, scenario_id: &Option<String>) -> Result<String, (u8
     .to_string())
 }
 
+fn sweep_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    variable: &str,
+    values: &[f64],
+    seed: u64,
+) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let scenario = select_scenario(&project, scenario_id)?.clone();
+    let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    let spec = SweepSpec {
+        variable: variable.to_string(),
+        values: values.iter().map(|v| FormulaValue::Num(*v)).collect(),
+        base_seed: seed,
+    };
+    let rows = run_sweep(
+        &project.sources,
+        &scenario,
+        &project.variables,
+        &project.profiles,
+        curves,
+        &spec,
+    )
+    .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    let row_json: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "value": row.value,
+                "attempts_done": row.attempts_done,
+                "mean_sample": row.mean_sample,
+                "p50_sample": row.p50_sample,
+                "p90_sample": row.p90_sample,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "sweep",
+        "scenario": scenario.id,
+        "variable": variable,
+        "seed": seed,
+        "rows": row_json,
+    })
+    .to_string())
+}
+
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     lootloop_api::validate_sources(&project.sources)
@@ -266,6 +362,13 @@ fn main() -> ExitCode {
         } => run_command(path, scenario, *seed),
         Command::Exact { path, scenario } => exact_command(path, scenario),
         Command::Validate { path } => validate_command(path),
+        Command::Sweep {
+            path,
+            scenario,
+            variable,
+            values,
+            seed,
+        } => sweep_command(path, scenario, variable, values, *seed),
         Command::Schema => {
             println!("{SCHEMA_V2}");
             return ExitCode::from(EXIT_OK);
@@ -354,6 +457,42 @@ mod tests {
             Command::Schema
         );
         assert!(parse_args(&["schema".to_string(), "x".to_string()]).is_err());
+    }
+
+    #[test]
+    fn parse_sweep_command() {
+        let args = vec![
+            "sweep".to_string(),
+            "p.json".to_string(),
+            "--var".to_string(),
+            "luck".to_string(),
+            "--values".to_string(),
+            "0,0.5,2".to_string(),
+            "--seed".to_string(),
+            "9".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Sweep {
+                path: "p.json".to_string(),
+                scenario: None,
+                variable: "luck".to_string(),
+                values: vec![0.0, 0.5, 2.0],
+                seed: 9,
+            }
+        );
+        assert!(parse_args(&["sweep".to_string(), "p.json".to_string()]).is_err());
+        assert!(
+            parse_args(&[
+                "sweep".to_string(),
+                "p.json".to_string(),
+                "--var".to_string(),
+                "luck".to_string(),
+                "--values".to_string(),
+                "1,x".to_string(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]
