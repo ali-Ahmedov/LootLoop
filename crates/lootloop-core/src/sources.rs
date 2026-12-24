@@ -128,6 +128,8 @@ pub struct SourceDef {
     #[serde(default)]
     pub draws: Option<FormulaOrValue>,
     #[serde(default)]
+    pub draws_range: Option<crate::model::QuantityRange>,
+    #[serde(default)]
     pub replacement: Option<bool>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeDef>,
@@ -591,25 +593,28 @@ fn build_reward_table(
         SourceKind::WeightedSingle => SelectionConfig::WeightedSingle,
         SourceKind::IndependentRolls => SelectionConfig::IndependentRolls,
         _ => {
-            let draws = match &source.draws {
-                Some(field) => {
-                    let n = as_int(
-                        eval_num(ctx, state, roll, entry_id, field)?,
-                        entry_id,
-                        "draws",
-                    )?;
-                    if n < 0 {
-                        return Err(validation(
+            let draws = match &source.draws_range {
+                Some(range) => *range,
+                None => match &source.draws {
+                    Some(field) => {
+                        let n = as_int(
+                            eval_num(ctx, state, roll, entry_id, field)?,
                             entry_id,
-                            "draws must be non-negative".to_string(),
-                        ));
+                            "draws",
+                        )?;
+                        if n < 0 {
+                            return Err(validation(
+                                entry_id,
+                                "draws must be non-negative".to_string(),
+                            ));
+                        }
+                        QuantityRange {
+                            min: n as u32,
+                            max: n as u32,
+                        }
                     }
-                    QuantityRange {
-                        min: n as u32,
-                        max: n as u32,
-                    }
-                }
-                None => QuantityRange { min: 1, max: 1 },
+                    None => QuantityRange { min: 1, max: 1 },
+                },
             };
             SelectionConfig::MultipleWeighted {
                 draws,
@@ -981,6 +986,7 @@ mod tests {
                 keep_mode: KeepMode::None,
                 keep: None,
                 keep_count: None,
+                draws_range: None,
                 target: None,
                 draws: None,
                 replacement: None,
@@ -1010,6 +1016,7 @@ mod tests {
                 keep_mode: KeepMode::None,
                 keep: None,
                 keep_count: None,
+                draws_range: None,
                 target: None,
                 draws: None,
                 replacement: None,
@@ -1064,6 +1071,7 @@ mod tests {
             keep_mode: KeepMode::None,
             keep: None,
             keep_count: None,
+            draws_range: None,
             target: Some(FormulaOrValue::literal(15.0)),
             draws: None,
             replacement: None,
@@ -1127,6 +1135,7 @@ mod tests {
             keep_mode: KeepMode::None,
             keep: None,
             keep_count: None,
+            draws_range: None,
             target: None,
             draws: None,
             replacement: None,

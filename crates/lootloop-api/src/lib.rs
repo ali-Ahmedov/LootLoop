@@ -21,7 +21,7 @@ pub use lootloop_core::{
     exact_table_item_probability, merged_inputs, percentile, roll_chance, roll_decimal_range,
     roll_dice, roll_integer_range, run_scenario, run_sweep, sample_mean, validate_sources,
 };
-pub use model_v2::{parse_project_v2, scenario_report};
+pub use model_v2::{migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report};
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
     exact_summary, project_from_value, run_simulation,

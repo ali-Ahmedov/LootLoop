@@ -1,9 +1,11 @@
 use serde::Deserialize;
 
+use lootloop_core::model::{SelectionConfig as V1SelectionConfig, VariableValue};
 use lootloop_core::{
-    CoreError, EvalContext, ProjectV2, Result, SCHEMA_VERSION_V2, ScenarioDef, SeededRng,
-    curves_map, exact_source_success_probability, merged_inputs, percentile, run_scenario,
-    sample_mean,
+    CategoryV2, CoreError, EvalContext, FormulaOrValue, FormulaValue, ItemV2, OutcomeDef,
+    ProjectV2, Result, SCHEMA_VERSION_V2, ScenarioDef, SeededRng, SourceDef, SourceKind, VarKind,
+    VariableDef, curves_map, exact_source_success_probability, merged_inputs, percentile,
+    run_scenario, sample_mean,
 };
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +87,111 @@ pub fn scenario_report(
         "final_state": final_state,
         "samples": samples,
     }))
+}
+
+pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
+    ProjectV2 {
+        id: v1.id.clone(),
+        name: v1.name.clone(),
+        items: v1
+            .items
+            .iter()
+            .map(|item| ItemV2 {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                category_id: item.category_id.clone(),
+                properties: std::collections::HashMap::new(),
+            })
+            .collect(),
+        categories: v1
+            .categories
+            .iter()
+            .map(|category| CategoryV2 {
+                id: category.id.clone(),
+                name: category.name.clone(),
+            })
+            .collect(),
+        variables: v1
+            .variables
+            .iter()
+            .map(|variable| match &variable.value {
+                VariableValue::Numeric(n) => {
+                    VariableDef::input(&variable.id, VarKind::Number, FormulaValue::Num(*n))
+                }
+                VariableValue::Tag(tag) => {
+                    let mut def = VariableDef::input(
+                        &variable.id,
+                        VarKind::Choice,
+                        FormulaValue::Choice(tag.clone()),
+                    );
+                    def.options = vec![tag.clone()];
+                    def
+                }
+            })
+            .collect(),
+        curves: Vec::new(),
+        sources: v1
+            .reward_tables
+            .iter()
+            .map(|table| {
+                let (kind, draws, draws_range, replacement) = match &table.selection {
+                    V1SelectionConfig::WeightedSingle => {
+                        (SourceKind::WeightedSingle, None, None, None)
+                    }
+                    V1SelectionConfig::IndependentRolls => {
+                        (SourceKind::IndependentRolls, None, None, None)
+                    }
+                    V1SelectionConfig::MultipleWeighted { draws, replacement } => (
+                        SourceKind::MultipleWeighted,
+                        None,
+                        Some(*draws),
+                        Some(*replacement),
+                    ),
+                };
+                SourceDef {
+                    id: table.id.clone(),
+                    kind,
+                    draws,
+                    draws_range,
+                    replacement,
+                    outcomes: table
+                        .outcomes
+                        .iter()
+                        .map(|outcome| OutcomeDef {
+                            id: outcome.id.clone(),
+                            enabled: outcome.enabled,
+                            condition: None,
+                            item_id: Some(outcome.item_id.clone()),
+                            weight: Some(FormulaOrValue::literal(outcome.weight)),
+                            probability: outcome.probability.map(FormulaOrValue::literal),
+                            quantity: Some(outcome.quantity),
+                            effects: Vec::new(),
+                        })
+                        .collect(),
+                    ..SourceDef::default()
+                }
+            })
+            .collect(),
+        profiles: Vec::new(),
+        scenarios: v1
+            .reward_sources
+            .iter()
+            .map(|source| ScenarioDef {
+                id: source.id.clone(),
+                source_id: source.table_id.clone(),
+                ..ScenarioDef::default()
+            })
+            .collect(),
+    }
+}
+
+pub fn migrate_v1_json(text: &str) -> Result<ProjectV2> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| CoreError::Validation(format!("invalid v1 project file: {e}")))?;
+    let inner = value.get("project").cloned().unwrap_or(value);
+    let project = crate::simulation::project_from_value(inner)
+        .map_err(|e| CoreError::Validation(e.to_string()))?;
+    Ok(migrate_v1_project(&project))
 }
 
 #[cfg(test)]
@@ -356,6 +463,32 @@ mod tests {
         let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
         assert!(report["exact"]["unsupported"].is_string());
         assert_eq!(report["grants_total"]["gem"], 1.0);
+    }
+
+    #[test]
+    fn v1_fixture_migrates_to_valid_v2() {
+        const V1_BOSS: &str = include_str!("../../../fixtures/v1/classic-boss-weighted.json");
+        let project = migrate_v1_json(V1_BOSS).unwrap();
+        assert_eq!(project.sources.len(), 1);
+        assert_eq!(project.sources[0].kind, SourceKind::WeightedSingle);
+        let sword = project.sources[0]
+            .outcomes
+            .iter()
+            .find(|o| o.id == "sword-drop")
+            .unwrap();
+        assert_eq!(sword.item_id.as_deref(), Some("sword"));
+        assert_eq!(sword.weight, Some(FormulaOrValue::literal(1.0)));
+        let season = project.variables.iter().find(|v| v.id == "season").unwrap();
+        assert_eq!(season.kind, VarKind::Choice);
+        assert_eq!(season.options, vec!["winter".to_string()]);
+
+        let envelope = serde_json::json!({
+            "schema_version": 2,
+            "project": serde_json::to_value(&project).unwrap(),
+        });
+        let reparsed = parse_project_v2(&envelope.to_string()).unwrap();
+        assert_eq!(reparsed.id, project.id);
+        lootloop_core::validate_sources(&reparsed.sources).unwrap();
     }
 
     #[test]

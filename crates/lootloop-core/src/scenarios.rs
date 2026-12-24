@@ -343,6 +343,7 @@ mod tests {
             keep_mode: crate::dice::KeepMode::None,
             keep: None,
             keep_count: None,
+            draws_range: None,
             target: None,
             draws: None,
             replacement: None,
