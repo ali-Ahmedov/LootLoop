@@ -54,6 +54,7 @@ lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario I
 lootloop-cli validate <project.v2.json>
 lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema
+lootloop-cli --version
 ```
 
 `exact` without `--item` prints the exact success probability of the
