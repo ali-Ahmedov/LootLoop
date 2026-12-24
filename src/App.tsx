@@ -1006,6 +1006,7 @@ function App() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         setV2Json(await response.text());
         setV2Report(null);
+        setV2ScenarioId(null);
         setNotice({ kind: "info", text: "Preset loaded into the editor." });
       } catch (error) {
         setNotice({ kind: "error", text: String(error) });
