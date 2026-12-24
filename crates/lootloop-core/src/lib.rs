@@ -2,6 +2,7 @@ pub mod assertions;
 pub mod comparison;
 pub mod error;
 pub mod exact;
+pub mod formula;
 pub mod mechanic;
 pub mod model;
 pub mod rng;
@@ -24,6 +25,10 @@ pub use exact::{
     expected_item_quantity, expected_item_quantity_in_attempts, expected_outcome_quantity,
     expected_outcome_quantity_in_attempts, item_probability, outcome_probability,
     probability_item_in_attempts, probability_outcome_in_attempts,
+};
+pub use formula::{
+    Ast, BinOp, Curve, FormulaError, FormulaResult, Interpolation, Value as FormulaValue,
+    eval_formula, parse as parse_formula,
 };
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use rng::SeededRng;
