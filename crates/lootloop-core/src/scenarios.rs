@@ -23,6 +23,10 @@ pub struct ScenarioDef {
     #[serde(default)]
     pub attempts: Option<u64>,
     #[serde(default)]
+    pub hours: Option<f64>,
+    #[serde(default)]
+    pub attempts_per_hour: Option<f64>,
+    #[serde(default)]
     pub stop_conditions: Vec<StopCondition>,
 }
 
@@ -51,6 +55,18 @@ pub fn run_scenario(
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
 
     let mut duration: Option<u64> = scenario.attempts;
+    if duration.is_none()
+        && let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour)
+    {
+        let product = hours * attempts_per_hour;
+        if !product.is_finite() || product < 0.0 || product.fract() != 0.0 {
+            return Err(validation(
+                &scenario.id,
+                format!("hours * attempts_per_hour = {product} is not a non-negative integer"),
+            ));
+        }
+        duration = Some(product as u64);
+    }
     for stop in &scenario.stop_conditions {
         if let StopCondition::Attempts { count } = stop {
             duration = Some(match duration {
@@ -285,6 +301,8 @@ mod tests {
             id: "pity-run".to_string(),
             entry_source: "roll".to_string(),
             attempts: None,
+            hours: None,
+            attempts_per_hour: None,
             stop_conditions: vec![StopCondition::ItemObtained {
                 item: "gem".to_string(),
                 quantity: 1.0,
@@ -328,6 +346,8 @@ mod tests {
             id: "level-run".to_string(),
             entry_source: "roll".to_string(),
             attempts: Some(1000),
+            hours: None,
+            attempts_per_hour: None,
             stop_conditions: vec![StopCondition::LevelReached {
                 variable: "xp".to_string(),
                 value: 100.0,
@@ -364,6 +384,8 @@ mod tests {
             id: "reset-run".to_string(),
             entry_source: "roll".to_string(),
             attempts: Some(4),
+            hours: None,
+            attempts_per_hour: None,
             stop_conditions: vec![],
         };
         let mut rng = SeededRng::new(1);
@@ -386,6 +408,8 @@ mod tests {
             id: "empty".to_string(),
             entry_source: "roll".to_string(),
             attempts: None,
+            hours: None,
+            attempts_per_hour: None,
             stop_conditions: vec![],
         };
         let mut rng = SeededRng::new(1);
@@ -393,6 +417,47 @@ mod tests {
             run_scenario(
                 &[chance_source(0.5)],
                 &scenario,
+                &[],
+                HashMap::new(),
+                HashMap::new(),
+                &mut rng,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn hours_duration_converts_to_attempts() {
+        let scenario = ScenarioDef {
+            id: "hours-run".to_string(),
+            entry_source: "roll".to_string(),
+            attempts: None,
+            hours: Some(2.5),
+            attempts_per_hour: Some(100.0),
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.0)],
+            &scenario,
+            &[],
+            HashMap::new(),
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 250);
+
+        let fractional = ScenarioDef {
+            hours: Some(0.5),
+            attempts_per_hour: Some(3.0),
+            ..scenario.clone()
+        };
+        let mut rng = SeededRng::new(1);
+        assert!(
+            run_scenario(
+                &[chance_source(0.0)],
+                &fractional,
                 &[],
                 HashMap::new(),
                 HashMap::new(),
