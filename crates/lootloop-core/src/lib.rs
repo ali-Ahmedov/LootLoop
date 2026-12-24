@@ -1,5 +1,6 @@
 pub mod assertions;
 pub mod comparison;
+pub mod dice;
 pub mod error;
 pub mod exact;
 pub mod formula;
@@ -21,6 +22,7 @@ pub use comparison::{
     AssertionComparison, ComparisonResult, ItemComparison, OutcomeComparison, compare_assertions,
     compare_tables,
 };
+pub use dice::{DiceRoll, DiceSpec, KeepMode, roll_dice};
 pub use error::{CoreError, Result};
 pub use exact::{
     expected_item_quantity, expected_item_quantity_in_attempts, expected_outcome_quantity,
