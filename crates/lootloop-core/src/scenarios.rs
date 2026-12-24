@@ -263,6 +263,58 @@ pub fn run_scenario(
     })
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SweepRow {
+    pub value: Value,
+    pub attempts_done: u64,
+    pub mean_sample: Option<f64>,
+    pub p50_sample: Option<f64>,
+    pub p90_sample: Option<f64>,
+    pub final_state: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SweepSpec {
+    pub variable: String,
+    pub values: Vec<Value>,
+    pub base_seed: u64,
+}
+
+pub fn run_sweep(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    spec: &SweepSpec,
+) -> Result<Vec<SweepRow>> {
+    let mut rows = Vec::with_capacity(spec.values.len());
+    for (index, value) in spec.values.iter().enumerate() {
+        let mut row_scenario = scenario.clone();
+        row_scenario
+            .inputs
+            .insert(spec.variable.clone(), value.clone());
+        let mut rng = SeededRng::new(spec.base_seed.wrapping_add(index as u64));
+        let result = run_scenario(
+            sources,
+            &row_scenario,
+            defs,
+            profiles,
+            curves.clone(),
+            &mut rng,
+        )?;
+        rows.push(SweepRow {
+            value: value.clone(),
+            attempts_done: result.attempts_done,
+            mean_sample: crate::analysis::mean(&result.samples),
+            p50_sample: crate::analysis::percentile(&result.samples, 50.0),
+            p90_sample: crate::analysis::percentile(&result.samples, 90.0),
+            final_state: result.final_state,
+        });
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,6 +563,59 @@ mod tests {
             Some(1000.0)
         );
         assert_eq!(crate::analysis::mean(&result.samples), Some(505.0));
+    }
+
+    #[test]
+    fn sweep_varies_input_per_row() {
+        let mut source = chance_source(0.0);
+        source.probability = Some(FormulaOrValue::formula("p"));
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "gain".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "xp".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let defs = vec![
+            VariableDef::input("p", VarKind::Number, Value::Num(0.5)),
+            VariableDef::state("xp", VarKind::Number, Value::Num(0.0)),
+        ];
+        let scenario = ScenarioDef {
+            id: "sweep-run".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("xp".to_string()),
+            attempts: Some(100),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let values = vec![Value::Num(0.0), Value::Num(1.0)];
+        let rows = run_sweep(
+            &[source],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &SweepSpec {
+                variable: "p".to_string(),
+                values,
+                base_seed: 42,
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].value, Value::Num(0.0));
+        assert_eq!(rows[0].mean_sample, Some(0.0));
+        assert_eq!(rows[1].mean_sample, Some(505.0));
+        assert!((rows[1].p90_sample.unwrap() - 901.0).abs() < 1e-9);
     }
 
     #[test]

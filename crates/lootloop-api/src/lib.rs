@@ -14,10 +14,11 @@ pub use lootloop_core::{
     Assertion, AssertionComparison, AssertionResult, AssertionTarget, AttemptOutcome, CategoryV2,
     ComparisonResult, CurveDef, CurvePoint, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError,
     FormulaOrValue, GrantQuantity, ItemPropertyValue, ItemV2, KeepMode, OutcomeDef, ProfileDef,
-    ProjectV2, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition,
-    UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, curves_map,
+    ProjectV2, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition, SweepRow,
+    SweepSpec, UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, curves_map,
     exact_source_success_probability, exact_success_probability, percentile, roll_chance,
-    roll_decimal_range, roll_dice, roll_integer_range, run_scenario, sample_mean, validate_sources,
+    roll_decimal_range, roll_dice, roll_integer_range, run_scenario, run_sweep, sample_mean,
+    validate_sources,
 };
 pub use model_v2::parse_project_v2;
 pub use simulation::{
