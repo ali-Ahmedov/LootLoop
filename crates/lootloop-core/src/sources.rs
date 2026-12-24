@@ -102,6 +102,8 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceDef {
     pub id: String,
+    #[serde(default)]
+    pub name: String,
     pub kind: SourceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
@@ -1330,6 +1332,7 @@ mod tests {
         vec![
             SourceDef {
                 id: "slime".to_string(),
+                name: String::new(),
                 kind: SourceKind::Chance,
                 condition: None,
                 probability: Some(FormulaOrValue::literal(0.25)),
@@ -1360,6 +1363,7 @@ mod tests {
             },
             SourceDef {
                 id: "xp-range".to_string(),
+                name: String::new(),
                 kind: SourceKind::IntegerRange,
                 condition: None,
                 probability: None,
@@ -1415,6 +1419,7 @@ mod tests {
     fn d20_case_success_rate_matches_exact() {
         let sources = vec![SourceDef {
             id: "check".to_string(),
+            name: String::new(),
             kind: SourceKind::Dice,
             condition: None,
             probability: None,
@@ -1479,6 +1484,7 @@ mod tests {
     fn pity_guarantees_drop_by_attempt_20() {
         let sources = vec![SourceDef {
             id: "gem-drop".to_string(),
+            name: String::new(),
             kind: SourceKind::Chance,
             condition: None,
             probability: Some(FormulaOrValue::formula("pity_chance")),
@@ -1604,6 +1610,7 @@ mod tests {
         }
         let sources = vec![SourceDef {
             id: "boss-table".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             outcomes: vec![
                 table_outcome(
@@ -1677,6 +1684,7 @@ mod tests {
 
         let dice = SourceDef {
             id: "check".to_string(),
+            name: String::new(),
             kind: SourceKind::Dice,
             dice_count: Some(FormulaOrValue::literal(1.0)),
             dice_sides: Some(FormulaOrValue::literal(20.0)),
@@ -1692,6 +1700,7 @@ mod tests {
     fn validate_sources_checks_required_fields() {
         let mut missing_p = SourceDef {
             id: "c".to_string(),
+            name: String::new(),
             kind: SourceKind::Chance,
             ..SourceDef::default()
         };
@@ -1701,6 +1710,7 @@ mod tests {
 
         let bad_range = SourceDef {
             id: "r".to_string(),
+            name: String::new(),
             kind: SourceKind::IntegerRange,
             min: Some(FormulaOrValue::literal(20.0)),
             max: Some(FormulaOrValue::literal(10.0)),
@@ -1710,6 +1720,7 @@ mod tests {
 
         let dice_no_target = SourceDef {
             id: "d".to_string(),
+            name: String::new(),
             kind: SourceKind::Dice,
             dice_count: Some(FormulaOrValue::literal(1.0)),
             dice_sides: Some(FormulaOrValue::literal(20.0)),
@@ -1725,6 +1736,7 @@ mod tests {
 
         let table_no_item = SourceDef {
             id: "t".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             outcomes: vec![OutcomeDef {
                 id: "o".to_string(),
@@ -1743,6 +1755,7 @@ mod tests {
 
         let independent = SourceDef {
             id: "ambush".to_string(),
+            name: String::new(),
             kind: SourceKind::IndependentRolls,
             outcomes: vec![
                 OutcomeDef {
@@ -1769,6 +1782,7 @@ mod tests {
 
         let mut multiple = SourceDef {
             id: "multi".to_string(),
+            name: String::new(),
             kind: SourceKind::MultipleWeighted,
             draws: Some(FormulaOrValue::literal(2.0)),
             replacement: Some(true),
@@ -1807,6 +1821,7 @@ mod tests {
         }
         let sources = vec![SourceDef {
             id: "boss-table".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             outcomes: vec![
                 table_outcome("sword-drop", "sword", 1.0),
@@ -1856,6 +1871,7 @@ mod tests {
 
         let dice = SourceDef {
             id: "check".to_string(),
+            name: String::new(),
             kind: SourceKind::Dice,
             dice_count: Some(FormulaOrValue::literal(2.0)),
             dice_sides: Some(FormulaOrValue::literal(6.0)),
@@ -1871,6 +1887,7 @@ mod tests {
     fn validate_sources_checks_literal_dice_bounds() {
         let base = SourceDef {
             id: "d".to_string(),
+            name: String::new(),
             kind: SourceKind::Dice,
             dice_count: Some(FormulaOrValue::literal(1.0)),
             dice_sides: Some(FormulaOrValue::literal(20.0)),
@@ -1891,6 +1908,7 @@ mod tests {
     fn validate_sources_checks_literal_probability_bounds() {
         let bad = SourceDef {
             id: "c".to_string(),
+            name: String::new(),
             kind: SourceKind::Chance,
             probability: Some(FormulaOrValue::literal(1.5)),
             ..SourceDef::default()
@@ -1899,6 +1917,7 @@ mod tests {
 
         let bad_outcome = SourceDef {
             id: "t".to_string(),
+            name: String::new(),
             kind: SourceKind::IndependentRolls,
             outcomes: vec![OutcomeDef {
                 id: "o".to_string(),
@@ -1970,6 +1989,7 @@ mod tests {
     fn validate_sources_checks_roll_references_per_kind() {
         let mut chance = SourceDef {
             id: "c".to_string(),
+            name: String::new(),
             kind: SourceKind::Chance,
             probability: Some(FormulaOrValue::literal(0.5)),
             outcomes: vec![OutcomeDef {
@@ -1986,6 +2006,7 @@ mod tests {
 
         let mut table = SourceDef {
             id: "t".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             outcomes: vec![OutcomeDef {
                 id: "o".to_string(),
@@ -2006,6 +2027,7 @@ mod tests {
 
         let mut gated = SourceDef {
             id: "g".to_string(),
+            name: String::new(),
             kind: SourceKind::IntegerRange,
             condition: Some("roll_value > 3".to_string()),
             min: Some(FormulaOrValue::literal(1.0)),
@@ -2023,6 +2045,7 @@ mod tests {
         let ctx = ctx_with(defs.clone());
         let mut table = SourceDef {
             id: "t".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             condition: Some("false".to_string()),
             outcomes: vec![OutcomeDef {
@@ -2053,6 +2076,7 @@ mod tests {
     fn table_outcome_condition_gates_implicit_grant() {
         let sources = vec![SourceDef {
             id: "t".to_string(),
+            name: String::new(),
             kind: SourceKind::WeightedSingle,
             outcomes: vec![OutcomeDef {
                 id: "o".to_string(),

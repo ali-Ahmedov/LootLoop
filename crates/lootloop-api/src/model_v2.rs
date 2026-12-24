@@ -209,8 +209,43 @@ fn sanitize_variable_id(raw: &str, taken: &mut std::collections::HashSet<String>
 }
 
 pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
+    migrate_v1_project_with_report(v1).0
+}
+
+pub fn migrate_v1_project_with_report(
+    v1: &lootloop_core::model::Project,
+) -> (ProjectV2, Vec<String>) {
     let mut taken_ids = std::collections::HashSet::new();
-    ProjectV2 {
+    let mut warnings: Vec<String> = Vec::new();
+    let mut variables: Vec<VariableDef> = Vec::new();
+    for variable in &v1.variables {
+        let id = sanitize_variable_id(&variable.id, &mut taken_ids);
+        if id != variable.id {
+            warnings.push(format!(
+                "variable id '{}' renamed to '{id}' during migration",
+                variable.id
+            ));
+        }
+        match &variable.value {
+            VariableValue::Numeric(n) => {
+                variables.push(VariableDef::input(
+                    &id,
+                    VarKind::Number,
+                    FormulaValue::Num(*n),
+                ));
+            }
+            VariableValue::Tag(tag) => {
+                let mut def =
+                    VariableDef::input(&id, VarKind::Choice, FormulaValue::Choice(tag.clone()));
+                def.options = vec![tag.clone()];
+                warnings.push(format!(
+                    "variable {id}: tag value '{tag}' became a choice with that single option; other values must be added to options after migration"
+                ));
+                variables.push(def);
+            }
+        }
+    }
+    let project = ProjectV2 {
         id: v1.id.clone(),
         name: v1.name.clone(),
         items: v1
@@ -231,27 +266,7 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
                 name: category.name.clone(),
             })
             .collect(),
-        variables: v1
-            .variables
-            .iter()
-            .map(|variable| {
-                let id = sanitize_variable_id(&variable.id, &mut taken_ids);
-                match &variable.value {
-                    VariableValue::Numeric(n) => {
-                        VariableDef::input(&id, VarKind::Number, FormulaValue::Num(*n))
-                    }
-                    VariableValue::Tag(tag) => {
-                        let mut def = VariableDef::input(
-                            &id,
-                            VarKind::Choice,
-                            FormulaValue::Choice(tag.clone()),
-                        );
-                        def.options = vec![tag.clone()];
-                        def
-                    }
-                }
-            })
-            .collect(),
+        variables,
         curves: Vec::new(),
         sources: v1
             .reward_tables
@@ -273,6 +288,7 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
                 };
                 SourceDef {
                     id: table.id.clone(),
+                    name: table.name.clone(),
                     kind,
                     draws,
                     draws_range,
@@ -301,12 +317,14 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
             .iter()
             .map(|source| ScenarioDef {
                 id: source.id.clone(),
+                name: source.name.clone(),
                 source_id: source.table_id.clone(),
                 attempts: Some(100),
                 ..ScenarioDef::default()
             })
             .collect(),
-    }
+    };
+    (project, warnings)
 }
 
 pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
@@ -346,12 +364,16 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
 }
 
 pub fn migrate_v1_json(text: &str) -> Result<ProjectV2> {
+    Ok(migrate_v1_json_with_report(text)?.0)
+}
+
+pub fn migrate_v1_json_with_report(text: &str) -> Result<(ProjectV2, Vec<String>)> {
     let value: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| CoreError::Validation(format!("invalid v1 project file: {e}")))?;
     let inner = value.get("project").cloned().unwrap_or(value);
     let project = crate::simulation::project_from_value(inner)
         .map_err(|e| CoreError::Validation(e.to_string()))?;
-    Ok(migrate_v1_project(&project))
+    Ok(migrate_v1_project_with_report(&project))
 }
 
 #[cfg(test)]
@@ -676,6 +698,16 @@ mod tests {
                 .all(|v| lootloop_core::is_valid_identifier(&v.id))
         );
         assert!(project.variables.iter().any(|v| v.id == "player_level"));
+        assert!(!project.sources[0].name.is_empty());
+        let (_, warnings) = migrate_v1_json_with_report(V1_BOSS).unwrap();
+        assert!(
+            warnings.iter().any(|w| w.contains("renamed")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("season")),
+            "{warnings:?}"
+        );
         let season = project.variables.iter().find(|v| v.id == "season").unwrap();
         assert_eq!(season.kind, VarKind::Choice);
         assert_eq!(season.options, vec!["winter".to_string()]);

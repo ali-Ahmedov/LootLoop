@@ -20,6 +20,8 @@ pub enum StopCondition {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioDef {
     pub id: String,
+    #[serde(default)]
+    pub name: String,
     pub source_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
@@ -436,6 +438,7 @@ mod tests {
     fn chance_source(p: f64) -> SourceDef {
         SourceDef {
             id: "roll".to_string(),
+            name: String::new(),
             kind: SourceKind::Chance,
             condition: None,
             probability: Some(FormulaOrValue::literal(p)),
@@ -500,6 +503,7 @@ mod tests {
         ];
         let scenario = ScenarioDef {
             id: "pity-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -552,6 +556,7 @@ mod tests {
         let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
         let scenario = ScenarioDef {
             id: "level-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -586,6 +591,7 @@ mod tests {
         let defs = vec![counter];
         let scenario = ScenarioDef {
             id: "reset-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -613,6 +619,7 @@ mod tests {
     fn scenario_without_duration_or_stops_rejected() {
         let scenario = ScenarioDef {
             id: "empty".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -655,6 +662,7 @@ mod tests {
         let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
         let scenario = ScenarioDef {
             id: "track-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -702,6 +710,7 @@ mod tests {
         ];
         let scenario = ScenarioDef {
             id: "sweep-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -741,6 +750,7 @@ mod tests {
         ];
         let scenario = ScenarioDef {
             id: "sweep-guard".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -776,6 +786,7 @@ mod tests {
         let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
         let scenario = ScenarioDef {
             id: "repeat-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -825,6 +836,7 @@ mod tests {
     fn duration_is_minimum_of_attempts_and_hours() {
         let scenario = ScenarioDef {
             id: "min-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -861,6 +873,7 @@ mod tests {
         }];
         let scenario = ScenarioDef {
             id: "skip-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -900,6 +913,7 @@ mod tests {
         ];
         let scenario = ScenarioDef {
             id: "derived-level".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),
@@ -930,6 +944,7 @@ mod tests {
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
+            name: String::new(),
             source_id: "roll".to_string(),
             profile_id: None,
             inputs: HashMap::new(),

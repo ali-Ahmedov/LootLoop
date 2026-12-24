@@ -595,12 +595,13 @@ fn report_command(
 fn migrate_command(path: &str, out: &Option<String>) -> Result<String, (u8, String)> {
     let text =
         std::fs::read_to_string(path).map_err(|e| (EXIT_IO, format!("cannot read {path}: {e}")))?;
-    let project =
-        lootloop_api::migrate_v1_json(&text).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    let (project, warnings) = lootloop_api::migrate_v1_json_with_report(&text)
+        .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let value = serde_json::json!({
         "schema_version": 2,
         "project": serde_json::to_value(&project)
             .map_err(|e| (EXIT_RUNTIME, e.to_string()))?,
+        "warnings": warnings,
     });
     let pretty = serde_json::to_string_pretty(&value).map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
     if let Some(out_path) = out {

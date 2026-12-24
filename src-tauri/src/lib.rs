@@ -3,8 +3,9 @@ mod store;
 use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
-    evaluate_assertions, exact_summary, migrate_v1_project, parse_project_v2, project_from_value,
-    run_simulation, scenario_report, scenario_report_multi, validate_project_v2,
+    evaluate_assertions, exact_summary, migrate_v1_project_with_report, parse_project_v2,
+    project_from_value, run_simulation, scenario_report, scenario_report_multi,
+    validate_project_v2,
 };
 use lootloop_core::CoreError;
 use lootloop_core::model::Project;
@@ -193,12 +194,13 @@ async fn migrate_v1_command(
 ) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
     let project = project_from_value(project)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let migrated = migrate_v1_project(&project);
+        let (migrated, warnings) = migrate_v1_project_with_report(&project);
         let project_value = serde_json::to_value(&migrated)
             .map_err(|e| ApiError::internal(format!("serialize migrated project: {e}")))?;
         let value = serde_json::json!({
             "schema_version": 2,
             "project": project_value,
+            "warnings": warnings,
         });
         Ok(ApiEnvelope::new(value))
     })
