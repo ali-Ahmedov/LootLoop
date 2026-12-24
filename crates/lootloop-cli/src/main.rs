@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json>\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -45,6 +45,11 @@ enum Command {
         values: Vec<f64>,
         seed: u64,
     },
+    Report {
+        path: String,
+        scenario: Option<String>,
+        seed: u64,
+    },
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -59,7 +64,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" | "sweep" | "migrate" => {}
+        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -127,7 +132,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 sweep_values = Some(parsed);
                 i += 2;
             }
-            "--seed" if first == "run" || first == "sweep" => {
+            "--seed" if first == "run" || first == "sweep" || first == "report" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
                 };
@@ -148,6 +153,13 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             scenario,
             variable,
             values,
+            seed,
+        });
+    }
+    if first == "report" {
+        return Ok(Command::Report {
+            path: path.clone(),
+            scenario,
             seed,
         });
     }
@@ -341,6 +353,18 @@ fn sweep_command(
     .to_string())
 }
 
+fn report_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    seed: u64,
+) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let scenario = select_scenario(&project, scenario_id)?.clone();
+    let report = lootloop_api::scenario_report(&project, &scenario, seed)
+        .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    serde_json::to_string(&report).map_err(|e| (EXIT_RUNTIME, e.to_string()))
+}
+
 fn migrate_command(path: &str) -> Result<String, (u8, String)> {
     let text =
         std::fs::read_to_string(path).map_err(|e| (EXIT_IO, format!("cannot read {path}: {e}")))?;
@@ -425,6 +449,11 @@ fn main() -> ExitCode {
         } => exact_command(path, scenario, item),
         Command::Validate { path } => validate_command(path),
         Command::Migrate { path } => migrate_command(path),
+        Command::Report {
+            path,
+            scenario,
+            seed,
+        } => report_command(path, scenario, *seed),
         Command::Sweep {
             path,
             scenario,
@@ -575,6 +604,24 @@ mod tests {
                 "1".to_string(),
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_report_command() {
+        let args = vec![
+            "report".to_string(),
+            "p.json".to_string(),
+            "--seed".to_string(),
+            "3".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Report {
+                path: "p.json".to_string(),
+                scenario: None,
+                seed: 3,
+            }
         );
     }
 
