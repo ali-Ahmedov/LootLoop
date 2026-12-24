@@ -5,6 +5,8 @@ Format follows Keep a Changelog; versioning is SemVer (tags from v0.1.0).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 ### Added
 
 - Repository foundation: Tauri 2 + React/TypeScript/Vite desktop shell
