@@ -243,6 +243,22 @@ impl EvalContext {
                             found: "default present".to_string(),
                         });
                     }
+                    if let Some(formula) = &def.formula {
+                        let ast = crate::formula::parse(formula)?;
+                        let mut referenced = Vec::new();
+                        crate::formula::collect_variables(&ast, &mut referenced);
+                        for name in &referenced {
+                            if name == &def.id {
+                                return Err(FormulaError::CircularReference(name.clone()));
+                            }
+                            if !self.defs.contains_key(name) {
+                                return Err(FormulaError::UnknownName(format!(
+                                    "{name} (referenced by derived variable {})",
+                                    def.id
+                                )));
+                            }
+                        }
+                    }
                 }
                 VarRole::Input | VarRole::State => {
                     let Some(default) = &def.default else {
@@ -503,6 +519,33 @@ mod tests {
             &[],
         );
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_unknown_and_self_references() {
+        let unknown = ctx(
+            vec![VariableDef::derived("bad", VarKind::Number, "missing + 1")],
+            &[],
+        );
+        assert!(matches!(
+            unknown.validate(),
+            Err(FormulaError::UnknownName(_))
+        ));
+
+        let self_ref = ctx(
+            vec![VariableDef::derived("loop", VarKind::Number, "loop + 1")],
+            &[],
+        );
+        assert!(matches!(
+            self_ref.validate(),
+            Err(FormulaError::CircularReference(_))
+        ));
+
+        let malformed = ctx(
+            vec![VariableDef::derived("broken", VarKind::Number, "1 +")],
+            &[],
+        );
+        assert!(malformed.validate().is_err());
     }
 
     #[test]
