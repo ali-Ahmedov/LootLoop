@@ -14,13 +14,14 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
 #[derive(Debug, PartialEq)]
 enum Command {
     Help,
+    Version,
     Run {
         path: String,
         scenario: Option<String>,
@@ -63,6 +64,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     };
     match first.as_str() {
         "--help" | "-h" | "help" => return Ok(Command::Help),
+        "--version" | "-V" | "version" => {
+            if args.len() != 1 {
+                return Err("--version takes no arguments".to_string());
+            }
+            return Ok(Command::Version);
+        }
         "schema" => {
             if args.len() != 1 {
                 return Err("schema takes no arguments".to_string());
@@ -550,6 +557,13 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             return ExitCode::from(EXIT_OK);
         }
+        Command::Version => {
+            println!(
+                "lootloop-cli {} (project schema v2)",
+                env!("CARGO_PKG_VERSION")
+            );
+            return ExitCode::from(EXIT_OK);
+        }
         Command::Run {
             path,
             scenario,
@@ -778,6 +792,16 @@ mod tests {
                 expected: true,
             }
         );
+    }
+
+    #[test]
+    fn parse_version_command() {
+        assert_eq!(
+            parse_args(&["--version".to_string()]).unwrap(),
+            Command::Version
+        );
+        assert_eq!(parse_args(&["-V".to_string()]).unwrap(), Command::Version);
+        assert!(parse_args(&["--version".to_string(), "x".to_string()]).is_err());
     }
 
     #[test]
