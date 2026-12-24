@@ -3,8 +3,10 @@ mod store;
 use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
-    evaluate_assertions, exact_summary, project_from_value, run_simulation,
+    evaluate_assertions, exact_summary, parse_project_v2, project_from_value, run_simulation,
+    scenario_report, validate_project_v2,
 };
+use lootloop_core::CoreError;
 use lootloop_core::model::Project;
 use store::{ProjectSummary, Store, StoreError};
 use tauri::Manager;
@@ -13,6 +15,15 @@ fn store_error(error: StoreError) -> ApiError {
     match error {
         StoreError::Db(message) => ApiError::internal(message),
         StoreError::Validation(message) => ApiError::validation(message),
+    }
+}
+
+fn core_error_to_api(error: CoreError) -> ApiError {
+    match error {
+        CoreError::Internal(message) => ApiError::internal(message),
+        CoreError::Validation(message) | CoreError::Unsupported(message) => {
+            ApiError::validation(message)
+        }
     }
 }
 
@@ -126,6 +137,45 @@ async fn delete_project_command(app: tauri::AppHandle, id: String) -> Result<boo
     .map_err(|e| ApiError::internal(format!("delete task failed: {e}")))?
 }
 
+#[tauri::command]
+async fn validate_v2_project_command(
+    project_json: String,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
+        let value = validate_project_v2(&project).map_err(core_error_to_api)?;
+        Ok(ApiEnvelope::new(value))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("validate task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn run_v2_scenario_command(
+    project_json: String,
+    scenario_id: Option<String>,
+    seed: u64,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
+        let scenario = match &scenario_id {
+            Some(id) => project
+                .scenarios
+                .iter()
+                .find(|s| &s.id == id)
+                .ok_or_else(|| ApiError::validation(format!("unknown scenario {id}")))?,
+            None => project
+                .scenarios
+                .first()
+                .ok_or_else(|| ApiError::validation("project has no scenarios"))?,
+        };
+        let report = scenario_report(&project, scenario, seed).map_err(core_error_to_api)?;
+        Ok(ApiEnvelope::new(report))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("v2 scenario task failed: {e}")))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -138,7 +188,9 @@ pub fn run() {
             save_project_command,
             list_projects_command,
             load_project_command,
-            delete_project_command
+            delete_project_command,
+            validate_v2_project_command,
+            run_v2_scenario_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

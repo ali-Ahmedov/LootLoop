@@ -22,7 +22,9 @@ pub use lootloop_core::{
     is_valid_identifier, merged_inputs, percentile, roll_chance, roll_decimal_range, roll_dice,
     roll_integer_range, run_repeated, run_scenario, run_sweep, sample_mean, validate_sources,
 };
-pub use model_v2::{migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report};
+pub use model_v2::{
+    migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report, validate_project_v2,
+};
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
     exact_summary, project_from_value, run_simulation,

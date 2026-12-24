@@ -564,47 +564,9 @@ fn migrate_command(path: &str, out: &Option<String>) -> Result<String, (u8, Stri
 
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
-    lootloop_api::validate_sources(&project.sources)
+    let value = lootloop_api::validate_project_v2(&project)
         .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
-    curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
-    let ctx = EvalContext::new(
-        project.variables.clone(),
-        std::collections::HashMap::new(),
-        std::collections::HashMap::new(),
-    );
-    ctx.validate()
-        .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
-    for scenario in &project.scenarios {
-        if !project.sources.iter().any(|s| s.id == scenario.source_id) {
-            return Err((
-                EXIT_VALIDATION,
-                format!(
-                    "scenario {} references unknown source {}",
-                    scenario.id, scenario.source_id
-                ),
-            ));
-        }
-        if let Some(profile_id) = &scenario.profile_id
-            && !project.profiles.iter().any(|p| &p.id == profile_id)
-        {
-            return Err((
-                EXIT_VALIDATION,
-                format!(
-                    "scenario {} references unknown profile {profile_id}",
-                    scenario.id
-                ),
-            ));
-        }
-    }
-    Ok(serde_json::json!({
-        "ok": true,
-        "command": "validate",
-        "project": project.id,
-        "sources": project.sources.len(),
-        "scenarios": project.scenarios.len(),
-        "variables": project.variables.len(),
-    })
-    .to_string())
+    Ok(value.to_string())
 }
 
 fn main() -> ExitCode {

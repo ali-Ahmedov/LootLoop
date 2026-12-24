@@ -233,6 +233,42 @@ pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
     }
 }
 
+pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
+    lootloop_core::validate_sources(&project.sources)?;
+    curves_map(&project.curves)?;
+    EvalContext::new(
+        project.variables.clone(),
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+    )
+    .validate()
+    .map_err(|e| CoreError::Validation(e.to_string()))?;
+    for scenario in &project.scenarios {
+        if !project.sources.iter().any(|s| s.id == scenario.source_id) {
+            return Err(CoreError::Validation(format!(
+                "scenario {} references unknown source {}",
+                scenario.id, scenario.source_id
+            )));
+        }
+        if let Some(profile_id) = &scenario.profile_id
+            && !project.profiles.iter().any(|p| &p.id == profile_id)
+        {
+            return Err(CoreError::Validation(format!(
+                "scenario {} references unknown profile {profile_id}",
+                scenario.id
+            )));
+        }
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "validate",
+        "project": project.id,
+        "sources": project.sources.len(),
+        "scenarios": project.scenarios.len(),
+        "variables": project.variables.len(),
+    }))
+}
+
 pub fn migrate_v1_json(text: &str) -> Result<ProjectV2> {
     let value: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| CoreError::Validation(format!("invalid v1 project file: {e}")))?;
