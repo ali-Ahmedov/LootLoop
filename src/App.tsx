@@ -27,8 +27,15 @@ import {
   projectFormIssues,
   validateRunInputs,
 } from "./project";
+import { runV2Scenario, validateV2Project } from "./v2";
 
-type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare";
+type SectionId =
+  | "projects"
+  | "tables"
+  | "simulate"
+  | "assertions"
+  | "compare"
+  | "v2";
 
 interface Section {
   id: SectionId;
@@ -74,6 +81,13 @@ const SECTIONS: Section[] = [
     emptyTitle: "Nothing to compare yet",
     emptyText: "Load two configurations to see probability and quantity changes.",
   },
+  {
+    id: "v2",
+    label: "V2 scenarios",
+    heading: "V2 scenarios",
+    emptyTitle: "Paste a v2 project",
+    emptyText: "Paste a schema v2 project JSON, validate it, then run a scenario with a seed.",
+  },
 ];
 
 interface Notice {
@@ -107,6 +121,10 @@ function downloadJson(filename: string, value: unknown) {
 function App() {
   const [activeId, setActiveId] = useState<SectionId>("projects");
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [v2Json, setV2Json] = useState("");
+  const [v2Seed, setV2Seed] = useState("42");
+  const [v2Result, setV2Result] = useState("");
+  const [v2Busy, setV2Busy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
   const [activeTableId, setActiveTableId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("");
@@ -971,6 +989,72 @@ function App() {
     setBaselineSnapshot(JSON.parse(JSON.stringify(project)) as Project);
     setBaselineSourceId("");
     setCompareResult(null);
+  }
+
+  function renderV2() {
+    const runValidate = async () => {
+      setV2Busy(true);
+      try {
+        const data = await validateV2Project(v2Json);
+        setV2Result(JSON.stringify(data, null, 2));
+        setNotice({ kind: "info", text: "V2 project is valid" });
+      } catch (error) {
+        setNotice({ kind: "error", text: String(error) });
+      } finally {
+        setV2Busy(false);
+      }
+    };
+    const runScenario = async () => {
+      setV2Busy(true);
+      try {
+        const seed = Number(v2Seed);
+        const report = await runV2Scenario(
+          v2Json,
+          null,
+          Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 42,
+        );
+        setV2Result(JSON.stringify(report, null, 2));
+        setNotice({ kind: "info", text: "V2 scenario completed" });
+      } catch (error) {
+        setNotice({ kind: "error", text: String(error) });
+      } finally {
+        setV2Busy(false);
+      }
+    };
+    return (
+      <section className="panel">
+        <p>
+          Paste a schema v2 project JSON (see the bundled fixtures and the
+          CLI schema), validate it, then run its first scenario with a seed.
+          Results are exact where supported, otherwise simulated.
+        </p>
+        <label>
+          Project JSON
+          <textarea
+            value={v2Json}
+            onChange={(event) => setV2Json(event.target.value)}
+            rows={12}
+            cols={72}
+          />
+        </label>
+        <label>
+          Seed
+          <input
+            value={v2Seed}
+            onChange={(event) => setV2Seed(event.target.value)}
+          />
+        </label>
+        <div>
+          <button type="button" disabled={v2Busy} onClick={runValidate}>
+            Validate
+          </button>{" "}
+          <button type="button" disabled={v2Busy} onClick={runScenario}>
+            Run scenario
+          </button>
+        </div>
+        {v2Result !== "" && <pre>{v2Result}</pre>}
+      </section>
+    );
   }
 
   function renderCompare() {
@@ -1863,12 +1947,13 @@ function App() {
             </div>
           )}
           <h1>{active.heading}</h1>
+          {activeId === "v2" && renderV2()}
           {showEditor && activeId === "projects" && renderProjects()}
           {showEditor && activeId === "tables" && renderTables()}
           {showEditor && activeId === "simulate" && renderSimulate()}
           {showEditor && activeId === "assertions" && renderAssertions()}
           {showEditor && activeId === "compare" && renderCompare()}
-          {showEmptyState && (
+          {showEmptyState && activeId !== "v2" && (
             <section className="panel empty-state">
               <h2>{active.emptyTitle}</h2>
               <p>{active.emptyText}</p>
@@ -1878,7 +1963,7 @@ function App() {
               </button>
             </section>
           )}
-          {!showEmptyState && !showEditor && (
+          {!showEmptyState && !showEditor && activeId !== "v2" && (
             <section className="panel empty-state">
               <h2>{active.emptyTitle}</h2>
               <p>{active.emptyText}</p>
