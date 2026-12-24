@@ -296,6 +296,24 @@ pub fn run_sweep(
     curves: HashMap<String, crate::formula::Curve>,
     spec: &SweepSpec,
 ) -> Result<Vec<SweepRow>> {
+    match defs.iter().find(|d| d.id == spec.variable) {
+        Some(def) if def.role == VarRole::Input => {}
+        Some(def) => {
+            return Err(validation(
+                &scenario.id,
+                format!(
+                    "sweep variable {} has role {:?}; only input variables can be swept",
+                    spec.variable, def.role
+                ),
+            ));
+        }
+        None => {
+            return Err(validation(
+                &scenario.id,
+                format!("sweep variable {} is not defined", spec.variable),
+            ));
+        }
+    }
     let mut rows = Vec::with_capacity(spec.values.len());
     for (index, value) in spec.values.iter().enumerate() {
         let mut row_scenario = scenario.clone();
@@ -626,6 +644,45 @@ mod tests {
         assert_eq!(rows[0].mean_sample, Some(0.0));
         assert_eq!(rows[1].mean_sample, Some(505.0));
         assert!((rows[1].p90_sample.unwrap() - 901.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sweep_rejects_non_input_variables() {
+        let defs = vec![
+            VariableDef::input("p", VarKind::Number, Value::Num(0.5)),
+            VariableDef::state("xp", VarKind::Number, Value::Num(0.0)),
+            VariableDef::derived("double_p", VarKind::Number, "p * 2"),
+        ];
+        let scenario = ScenarioDef {
+            id: "sweep-guard".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(1),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        for variable in ["xp", "double_p", "missing"] {
+            let spec = SweepSpec {
+                variable: variable.to_string(),
+                values: vec![Value::Num(1.0)],
+                base_seed: 0,
+            };
+            assert!(
+                run_sweep(
+                    &[chance_source(0.5)],
+                    &scenario,
+                    &defs,
+                    &[],
+                    HashMap::new(),
+                    &spec,
+                )
+                .is_err(),
+                "variable {variable}"
+            );
+        }
     }
 
     #[test]
