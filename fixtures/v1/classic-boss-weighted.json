@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "project": {
+    "id": "preset-classic-boss",
+    "name": "Classic Boss (Weighted)",
+    "items": [
+      { "id": "sword", "name": "Sword", "category_id": "weapons" },
+      { "id": "shield", "name": "Shield", "category_id": "weapons" },
+      { "id": "potion", "name": "Potion", "category_id": "consumables" },
+      { "id": "gold-coin", "name": "Gold Coin" }
+    ],
+    "categories": [
+      { "id": "weapons", "name": "Weapons" },
+      { "id": "consumables", "name": "Consumables" }
+    ],
+    "variables": [
+      {
+        "id": "player-level",
+        "name": "Player level",
+        "value": { "kind": "numeric", "value": 10 }
+      },
+      {
+        "id": "season",
+        "name": "Season",
+        "value": { "kind": "tag", "value": "winter" }
+      }
+    ],
+    "reward_sources": [
+      { "id": "boss", "name": "Boss", "table_id": "boss-table" }
+    ],
+    "reward_tables": [
+      {
+        "id": "boss-table",
+        "name": "Boss Table",
+        "selection": { "mechanic": "weighted_single" },
+        "outcomes": [
+          { "id": "sword-drop", "item_id": "sword", "weight": 1, "quantity": { "min": 1, "max": 1 }, "enabled": true },
+          { "id": "shield-drop", "item_id": "shield", "weight": 2, "quantity": { "min": 1, "max": 1 }, "enabled": true },
+          { "id": "potion-drop", "item_id": "potion", "weight": 9, "quantity": { "min": 1, "max": 2 }, "enabled": true },
+          { "id": "gold-drop", "item_id": "gold-coin", "weight": 88, "quantity": { "min": 10, "max": 20 }, "enabled": true }
+        ]
+      }
+    ]
+  }
+}
