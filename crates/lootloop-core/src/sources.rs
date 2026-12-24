@@ -1713,6 +1713,38 @@ mod tests {
     }
 
     #[test]
+    fn table_outcome_effect_can_trigger_nested_source() {
+        let mut sources = xp_sources();
+        sources[0].kind = SourceKind::WeightedSingle;
+        sources[0].probability = None;
+        sources[0].outcomes = vec![OutcomeDef {
+            id: "drop".to_string(),
+            enabled: true,
+            condition: None,
+            item_id: Some("gem".to_string()),
+            weight: Some(FormulaOrValue::literal(1.0)),
+            probability: None,
+            quantity: Some(crate::model::QuantityRange { min: 1, max: 1 }),
+            effects: vec![Effect::TriggerSource {
+                source: "xp-range".to_string(),
+            }],
+        }];
+        validate_sources(&sources).unwrap();
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(0.0),
+        )]);
+        let mut state = num_state(&[("xp", 0.0)]);
+        let mut rng = SeededRng::new(4);
+        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        assert!(outcome.success);
+        assert_eq!(outcome.grants, vec![("gem".to_string(), 1.0)]);
+        let xp = state["xp"].as_num().unwrap();
+        assert!((10.0..=20.0).contains(&xp), "xp {xp}");
+    }
+
+    #[test]
     fn invalid_chance_probability_rejected() {
         let mut sources = xp_sources();
         sources[0].probability = Some(FormulaOrValue::literal(1.5));
