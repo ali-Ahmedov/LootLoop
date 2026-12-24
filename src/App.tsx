@@ -75,6 +75,13 @@ const SECTIONS: Section[] = [
   },
 ];
 
+const PRESETS = [
+  { file: "classic-boss-weighted.json", label: "Classic Boss (Weighted)" },
+  { file: "independent-farming.json", label: "Independent Farming" },
+  { file: "chest-multiple-replacement.json", label: "Treasure Chest (Multiple)" },
+  { file: "arena-no-replacement.json", label: "Arena (No Replacement)" },
+];
+
 interface Notice {
   kind: "info" | "error";
   text: string;
@@ -112,6 +119,7 @@ function App() {
   const [itemName, setItemName] = useState("");
   const [itemCategoryId, setItemCategoryId] = useState("");
   const [tableName, setTableName] = useState("");
+  const [presetFile, setPresetFile] = useState(PRESETS[0].file);
   const [variableName, setVariableName] = useState("");
   const [variableKind, setVariableKind] = useState<"numeric" | "tag">("numeric");
   const [variableValue, setVariableValue] = useState("");
@@ -497,6 +505,60 @@ function App() {
     showInfo("Project JSON exported.");
   }
 
+  function applyImportedProject(next: Project) {
+    setProject(next);
+    setSavedSnapshot(null);
+    setActiveTableId(next.reward_tables[0]?.id ?? null);
+    resetDrafts();
+  }
+
+  async function loadPreset() {
+    try {
+      const response = await fetch(`presets/${presetFile}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const result = parseProjectJson(await response.text());
+      if (!result.ok) {
+        showError(`Preset is invalid: ${result.error}`);
+        return;
+      }
+      const rejection = importRejection(result.project);
+      if (rejection !== null) {
+        showError(`Preset rejected: ${rejection}`);
+        return;
+      }
+      if (
+        project !== null &&
+        !window.confirm("Loading a preset will replace the current project. Continue?")
+      ) {
+        return;
+      }
+      applyImportedProject(result.project);
+      showInfo("Preset loaded.");
+    } catch (error) {
+      showError(errorText(error));
+    }
+  }
+
+  function renderPresetLoader() {
+    return (
+      <div className="editor-form">
+        <label>
+          Preset
+          <select value={presetFile} onChange={(e) => setPresetFile(e.target.value)}>
+            {PRESETS.map((p) => (
+              <option key={p.file} value={p.file}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={() => void loadPreset()}>
+          Load preset
+        </button>
+      </div>
+    );
+  }
+
   async function importProject(file: File) {
     const hasWork =
       project !== null &&
@@ -519,10 +581,7 @@ function App() {
     if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
       return;
     }
-    setProject(result.project);
-    setSavedSnapshot(null);
-    setActiveTableId(result.project.reward_tables[0]?.id ?? null);
-    resetDrafts();
+    applyImportedProject(result.project);
     showInfo("Project imported.");
   }
 
@@ -1214,6 +1273,7 @@ function App() {
     return (
       <div>
         {renderFormIssues()}
+        {renderPresetLoader()}
         <div className="field">
           <label htmlFor="project-name">Project name</label>
           <input
@@ -1813,6 +1873,7 @@ function App() {
             <section className="panel empty-state">
               <h2>{active.emptyTitle}</h2>
               <p>{active.emptyText}</p>
+              {active.id === "projects" && renderPresetLoader()}
               <button type="button" onClick={sectionAction}>
                 {active.id === "projects" ? "New project" : "Open a project"}
               </button>

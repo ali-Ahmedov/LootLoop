@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emptyProject, nextId, type Project } from "./model";
 import {
@@ -331,6 +333,23 @@ describe("buildReport", () => {
       comparison: null,
     });
     expect(report.source_name).toBe("missing-source");
+  });
+});
+
+describe("bundled presets", () => {
+  it("every preset parses and passes form validation", () => {
+    const dir = join(process.cwd(), "public", "presets");
+    const files = readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .sort();
+    expect(files.length).toBeGreaterThanOrEqual(4);
+    for (const file of files) {
+      const parsed = parseProjectJson(readFileSync(join(dir, file), "utf8"));
+      expect(parsed.ok, file).toBe(true);
+      if (parsed.ok) {
+        expect(projectFormIssues(parsed.project), file).toEqual([]);
+      }
+    }
   });
 });
 

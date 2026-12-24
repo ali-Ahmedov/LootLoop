@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "project": {
+    "id": "preset-chest-multiple",
+    "name": "Treasure Chest (Multiple, With Replacement)",
+    "items": [
+      { "id": "gold-coin", "name": "Gold Coin" },
+      { "id": "key", "name": "Key", "category_id": "tools" },
+      { "id": "elixir", "name": "Elixir", "category_id": "consumables" }
+    ],
+    "categories": [
+      { "id": "tools", "name": "Tools" },
+      { "id": "consumables", "name": "Consumables" }
+    ],
+    "variables": [],
+    "reward_sources": [
+      { "id": "treasure-chest", "name": "Treasure Chest", "table_id": "chest-table" }
+    ],
+    "reward_tables": [
+      {
+        "id": "chest-table",
+        "name": "Chest Table",
+        "selection": {
+          "mechanic": "multiple_weighted",
+          "draws": { "min": 2, "max": 3 },
+          "replacement": true
+        },
+        "outcomes": [
+          { "id": "gold-drop", "item_id": "gold-coin", "weight": 60, "quantity": { "min": 5, "max": 15 }, "enabled": true },
+          { "id": "key-drop", "item_id": "key", "weight": 5, "quantity": { "min": 1, "max": 1 }, "enabled": true },
+          { "id": "elixir-drop", "item_id": "elixir", "weight": 10, "quantity": { "min": 1, "max": 2 }, "enabled": true }
+        ]
+      }
+    ]
+  }
+}
