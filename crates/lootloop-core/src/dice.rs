@@ -6,9 +6,10 @@ use crate::selection::RandomSource;
 
 pub const MAX_DICE_COUNT: u32 = 100;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeepMode {
+    #[default]
     None,
     Highest,
     Lowest,

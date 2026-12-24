@@ -204,6 +204,67 @@ impl EvalContext {
         eval_formula(text, &resolver, &self.curves)
     }
 
+    pub fn eval_dynamic(
+        &self,
+        text: &str,
+        state: &HashMap<String, Value>,
+        roll: &HashMap<String, Value>,
+    ) -> FormulaResult<Value> {
+        let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+        let resolver = |name: &str| self.resolve_dynamic(name, state, roll, &visiting);
+        eval_formula(text, &resolver, &self.curves)
+    }
+
+    fn resolve_dynamic(
+        &self,
+        name: &str,
+        state: &HashMap<String, Value>,
+        roll: &HashMap<String, Value>,
+        visiting: &RefCell<HashSet<String>>,
+    ) -> FormulaResult<Value> {
+        if let Some(v) = roll.get(name) {
+            return Ok(v.clone());
+        }
+        if let Some(v) = state.get(name) {
+            return Ok(v.clone());
+        }
+        let def = self
+            .defs
+            .get(name)
+            .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
+        let value = match def.role {
+            VarRole::Derived => {
+                if !visiting.borrow_mut().insert(name.to_string()) {
+                    return Err(FormulaError::CircularReference(name.to_string()));
+                }
+                let formula = def
+                    .formula
+                    .clone()
+                    .ok_or_else(|| FormulaError::TypeMismatch {
+                        expected: format!("formula for derived variable {name}"),
+                        found: "none".to_string(),
+                    })?;
+                let resolver = |inner: &str| self.resolve_dynamic(inner, state, roll, visiting);
+                let result = eval_formula(&formula, &resolver, &self.curves);
+                visiting.borrow_mut().remove(name);
+                result?
+            }
+            VarRole::Input | VarRole::State => match self.values.get(name) {
+                Some(v) => v.clone(),
+                None => def.default.clone().ok_or_else(|| {
+                    FormulaError::UnknownName(format!("{name} (no value and no default)"))
+                })?,
+            },
+        };
+        if !def.kind.matches(&value) {
+            return Err(FormulaError::TypeMismatch {
+                expected: format!("{} variable {}", def.kind.type_name(), name),
+                found: value.type_name().to_string(),
+            });
+        }
+        Ok(value)
+    }
+
     fn resolve_inner(
         &self,
         name: &str,

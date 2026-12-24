@@ -1,0 +1,721 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::dice::{DiceSpec, KeepMode, roll_dice};
+use crate::error::{CoreError, Result};
+use crate::formula::Value;
+use crate::ranges::{roll_chance, roll_decimal_range, roll_integer_range};
+use crate::rng::SeededRng;
+use crate::variables::{EvalContext, FormulaOrValue};
+
+pub const MAX_TRIGGER_DEPTH: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    Chance,
+    IntegerRange,
+    DecimalRange,
+    Dice,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Effect {
+    Add {
+        variable: String,
+        value: FormulaOrValue,
+    },
+    Subtract {
+        variable: String,
+        value: FormulaOrValue,
+    },
+    Multiply {
+        variable: String,
+        value: FormulaOrValue,
+    },
+    Set {
+        variable: String,
+        value: FormulaOrValue,
+    },
+    GrantItem {
+        item: String,
+        quantity: FormulaOrValue,
+    },
+    TriggerSource {
+        source: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutcomeDef {
+    pub id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub effects: Vec<Effect>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceDef {
+    pub id: String,
+    pub kind: SourceKind,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub probability: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub min: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub max: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub dice_count: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub dice_sides: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub dice_modifier: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub keep_mode: KeepMode,
+    #[serde(default)]
+    pub keep_count: Option<u32>,
+    #[serde(default)]
+    pub target: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub outcomes: Vec<OutcomeDef>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttemptOutcome {
+    pub grants: Vec<(String, f64)>,
+    pub success: bool,
+    pub skipped: bool,
+    pub roll_value: Option<f64>,
+}
+
+fn validation(source_id: &str, message: String) -> CoreError {
+    CoreError::Validation(format!("source {source_id}: {message}"))
+}
+
+fn eval_num(
+    ctx: &EvalContext,
+    state: &HashMap<String, Value>,
+    roll: &HashMap<String, Value>,
+    source_id: &str,
+    field: &FormulaOrValue,
+) -> Result<f64> {
+    let value = match field {
+        FormulaOrValue::Literal(v) => {
+            if v.is_finite() {
+                Value::Num(*v)
+            } else {
+                return Err(validation(
+                    source_id,
+                    "numeric literal is not finite".to_string(),
+                ));
+            }
+        }
+        FormulaOrValue::Formula(text) => ctx
+            .eval_dynamic(text, state, roll)
+            .map_err(|e| validation(source_id, e.to_string()))?,
+    };
+    value.as_num().ok_or_else(|| {
+        validation(
+            source_id,
+            format!("expected number, found {}", value.type_name()),
+        )
+    })
+}
+
+fn eval_bool(
+    ctx: &EvalContext,
+    state: &HashMap<String, Value>,
+    roll: &HashMap<String, Value>,
+    source_id: &str,
+    text: &str,
+) -> Result<bool> {
+    let value = ctx
+        .eval_dynamic(text, state, roll)
+        .map_err(|e| validation(source_id, e.to_string()))?;
+    value.as_bool().ok_or_else(|| {
+        validation(
+            source_id,
+            format!("expected boolean, found {}", value.type_name()),
+        )
+    })
+}
+
+fn required<'a>(
+    field: &'a Option<FormulaOrValue>,
+    source_id: &str,
+    name: &str,
+) -> Result<&'a FormulaOrValue> {
+    field
+        .as_ref()
+        .ok_or_else(|| validation(source_id, format!("missing {name} field")))
+}
+
+fn as_int(value: f64, source_id: &str, name: &str) -> Result<i64> {
+    if value.fract() != 0.0 || value < i64::MIN as f64 || value > i64::MAX as f64 {
+        return Err(validation(
+            source_id,
+            format!("{name} value {value} is not an integer in i64 range"),
+        ));
+    }
+    Ok(value as i64)
+}
+
+pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
+    let mut ids = std::collections::HashSet::new();
+    for source in sources {
+        if !ids.insert(source.id.clone()) {
+            return Err(validation(&source.id, "duplicate source id".to_string()));
+        }
+    }
+    fn visit(id: &str, by_id: &HashMap<&str, &SourceDef>, stack: &mut Vec<String>) -> Result<()> {
+        if stack.iter().any(|s| s == id) {
+            return Err(validation(id, format!("trigger cycle involving {id}")));
+        }
+        let Some(source) = by_id.get(id) else {
+            return Err(validation(id, "unknown source".to_string()));
+        };
+        stack.push(id.to_string());
+        for outcome in &source.outcomes {
+            for effect in &outcome.effects {
+                if let Effect::TriggerSource { source: target } = effect {
+                    visit(target, by_id, stack)?;
+                }
+            }
+        }
+        stack.pop();
+        Ok(())
+    }
+    let by_id: HashMap<&str, &SourceDef> = sources.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut stack = Vec::new();
+    for source in sources {
+        visit(&source.id, &by_id, &mut stack)?;
+    }
+    Ok(())
+}
+
+pub fn attempt_source(
+    sources: &[SourceDef],
+    entry_id: &str,
+    ctx: &EvalContext,
+    state: &mut HashMap<String, Value>,
+    rng: &mut SeededRng,
+) -> Result<AttemptOutcome> {
+    attempt_inner(sources, entry_id, ctx, state, rng, 0)
+}
+
+fn attempt_inner(
+    sources: &[SourceDef],
+    entry_id: &str,
+    ctx: &EvalContext,
+    state: &mut HashMap<String, Value>,
+    rng: &mut SeededRng,
+    depth: usize,
+) -> Result<AttemptOutcome> {
+    if depth > MAX_TRIGGER_DEPTH {
+        return Err(validation(
+            entry_id,
+            format!("trigger depth exceeds {MAX_TRIGGER_DEPTH}"),
+        ));
+    }
+    let source = sources
+        .iter()
+        .find(|s| s.id == entry_id)
+        .ok_or_else(|| validation(entry_id, "unknown source".to_string()))?;
+    let empty_roll: HashMap<String, Value> = HashMap::new();
+    if let Some(condition) = &source.condition
+        && !eval_bool(ctx, state, &empty_roll, entry_id, condition)?
+    {
+        return Ok(AttemptOutcome {
+            grants: Vec::new(),
+            success: false,
+            skipped: true,
+            roll_value: None,
+        });
+    }
+
+    let mut roll: HashMap<String, Value> = HashMap::new();
+    let (success, roll_value) = match source.kind {
+        SourceKind::Chance => {
+            let p = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.probability, entry_id, "probability")?,
+            )?;
+            let rolled = roll_chance(p, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("success".to_string(), Value::Bool(rolled));
+            (rolled, Some(if rolled { 1.0 } else { 0.0 }))
+        }
+        SourceKind::IntegerRange => {
+            let min = as_int(
+                eval_num(
+                    ctx,
+                    state,
+                    &roll,
+                    entry_id,
+                    required(&source.min, entry_id, "min")?,
+                )?,
+                entry_id,
+                "min",
+            )?;
+            let max = as_int(
+                eval_num(
+                    ctx,
+                    state,
+                    &roll,
+                    entry_id,
+                    required(&source.max, entry_id, "max")?,
+                )?,
+                entry_id,
+                "max",
+            )?;
+            let value = roll_integer_range(min, max, rng)
+                .map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value as f64));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value as f64))
+        }
+        SourceKind::DecimalRange => {
+            let min = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.min, entry_id, "min")?,
+            )?;
+            let max = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.max, entry_id, "max")?,
+            )?;
+            let value = roll_decimal_range(min, max, rng)
+                .map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value))
+        }
+        SourceKind::Dice => {
+            let count = as_int(
+                eval_num(
+                    ctx,
+                    state,
+                    &roll,
+                    entry_id,
+                    required(&source.dice_count, entry_id, "dice_count")?,
+                )?,
+                entry_id,
+                "dice_count",
+            )?;
+            let sides = as_int(
+                eval_num(
+                    ctx,
+                    state,
+                    &roll,
+                    entry_id,
+                    required(&source.dice_sides, entry_id, "dice_sides")?,
+                )?,
+                entry_id,
+                "dice_sides",
+            )?;
+            let modifier = match &source.dice_modifier {
+                Some(field) => as_int(
+                    eval_num(ctx, state, &roll, entry_id, field)?,
+                    entry_id,
+                    "dice_modifier",
+                )?,
+                None => 0,
+            };
+            if count < 0 || count > u32::MAX as i64 || sides < 0 || sides > u32::MAX as i64 {
+                return Err(validation(
+                    entry_id,
+                    "dice count/sides out of range".to_string(),
+                ));
+            }
+            let mut spec = DiceSpec::new(count as u32, sides as u32, modifier);
+            spec.keep_mode = source.keep_mode;
+            spec.keep_count = source.keep_count.unwrap_or(count as u32);
+            if let Some(target_field) = &source.target {
+                spec.target = Some(as_int(
+                    eval_num(ctx, state, &roll, entry_id, target_field)?,
+                    entry_id,
+                    "target",
+                )?);
+            }
+            let rolled = roll_dice(&spec, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(rolled.total as f64));
+            if let Some(s) = rolled.success {
+                roll.insert("success".to_string(), Value::Bool(s));
+            }
+            roll.insert(
+                "critical_success".to_string(),
+                Value::Bool(rolled.critical_success),
+            );
+            roll.insert(
+                "critical_failure".to_string(),
+                Value::Bool(rolled.critical_failure),
+            );
+            (rolled.success.unwrap_or(false), Some(rolled.total as f64))
+        }
+    };
+
+    let mut run = AttemptRun {
+        sources,
+        ctx,
+        rng,
+        depth,
+    };
+    let mut grants: Vec<(String, f64)> = Vec::new();
+    for outcome in &source.outcomes {
+        if !outcome.enabled {
+            continue;
+        }
+        let fires = match &outcome.condition {
+            Some(condition) => eval_bool(ctx, state, &roll, entry_id, condition)?,
+            None => true,
+        };
+        if !fires {
+            continue;
+        }
+        for effect in &outcome.effects {
+            apply_effect(effect, entry_id, &mut run, state, &roll, &mut grants)?;
+        }
+    }
+
+    Ok(AttemptOutcome {
+        grants,
+        success,
+        skipped: false,
+        roll_value,
+    })
+}
+
+struct AttemptRun<'a> {
+    sources: &'a [SourceDef],
+    ctx: &'a EvalContext,
+    rng: &'a mut SeededRng,
+    depth: usize,
+}
+
+fn apply_effect(
+    effect: &Effect,
+    source_id: &str,
+    run: &mut AttemptRun,
+    state: &mut HashMap<String, Value>,
+    roll: &HashMap<String, Value>,
+    grants: &mut Vec<(String, f64)>,
+) -> Result<()> {
+    let ctx = run.ctx;
+    match effect {
+        Effect::Add { variable, value }
+        | Effect::Subtract { variable, value }
+        | Effect::Multiply { variable, value }
+        | Effect::Set { variable, value } => {
+            let operand = eval_num(ctx, state, roll, source_id, value)?;
+            let current = state
+                .get(variable)
+                .and_then(|v| v.as_num())
+                .ok_or_else(|| {
+                    validation(
+                        source_id,
+                        format!("state variable {variable} has no numeric value"),
+                    )
+                })?;
+            let next = match effect {
+                Effect::Add { .. } => current + operand,
+                Effect::Subtract { .. } => current - operand,
+                Effect::Multiply { .. } => current * operand,
+                _ => operand,
+            };
+            if !next.is_finite() {
+                return Err(validation(
+                    source_id,
+                    format!("state variable {variable} result is not finite"),
+                ));
+            }
+            state.insert(variable.clone(), Value::Num(next));
+            Ok(())
+        }
+        Effect::GrantItem { item, quantity } => {
+            let qty = eval_num(ctx, state, roll, source_id, quantity)?;
+            if !qty.is_finite() || qty < 0.0 {
+                return Err(validation(
+                    source_id,
+                    format!("grant quantity {qty} is negative or not finite"),
+                ));
+            }
+            grants.push((item.clone(), qty));
+            Ok(())
+        }
+        Effect::TriggerSource { source: target } => {
+            let nested = attempt_inner(
+                run.sources,
+                target,
+                run.ctx,
+                state,
+                &mut *run.rng,
+                run.depth + 1,
+            )?;
+            grants.extend(nested.grants);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::variables::{VarKind, VariableDef};
+
+    fn ctx_with(defs: Vec<VariableDef>) -> EvalContext {
+        EvalContext::new(defs, HashMap::new(), HashMap::new())
+    }
+
+    fn num_state(pairs: &[(&str, f64)]) -> HashMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), Value::Num(*v)))
+            .collect()
+    }
+
+    fn xp_sources() -> Vec<SourceDef> {
+        vec![
+            SourceDef {
+                id: "slime".to_string(),
+                kind: SourceKind::Chance,
+                condition: None,
+                probability: Some(FormulaOrValue::literal(0.25)),
+                min: None,
+                max: None,
+                dice_count: None,
+                dice_sides: None,
+                dice_modifier: None,
+                keep_mode: KeepMode::None,
+                keep_count: None,
+                target: None,
+                outcomes: vec![OutcomeDef {
+                    id: "xp-roll".to_string(),
+                    enabled: true,
+                    condition: Some("success".to_string()),
+                    effects: vec![Effect::TriggerSource {
+                        source: "xp-range".to_string(),
+                    }],
+                }],
+            },
+            SourceDef {
+                id: "xp-range".to_string(),
+                kind: SourceKind::IntegerRange,
+                condition: None,
+                probability: None,
+                min: Some(FormulaOrValue::literal(10.0)),
+                max: Some(FormulaOrValue::literal(20.0)),
+                dice_count: None,
+                dice_sides: None,
+                dice_modifier: None,
+                keep_mode: KeepMode::None,
+                keep_count: None,
+                target: None,
+                outcomes: vec![OutcomeDef {
+                    id: "grant-xp".to_string(),
+                    enabled: true,
+                    condition: None,
+                    effects: vec![Effect::Add {
+                        variable: "xp".to_string(),
+                        value: FormulaOrValue::formula("roll_value"),
+                    }],
+                }],
+            },
+        ]
+    }
+
+    #[test]
+    fn xp_case_mean_matches_expected() {
+        let sources = xp_sources();
+        validate_sources(&sources).unwrap();
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(0.0),
+        )]);
+        let mut state = num_state(&[("xp", 0.0)]);
+        let mut rng = SeededRng::new(42);
+        let trials = 20_000;
+        for _ in 0..trials {
+            attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        }
+        let mean = state["xp"].as_num().unwrap() / trials as f64;
+        assert!((3.6..=3.9).contains(&mean), "mean xp per attempt {mean}");
+    }
+
+    #[test]
+    fn d20_case_success_rate_matches_exact() {
+        let sources = vec![SourceDef {
+            id: "check".to_string(),
+            kind: SourceKind::Dice,
+            condition: None,
+            probability: None,
+            min: None,
+            max: None,
+            dice_count: Some(FormulaOrValue::literal(1.0)),
+            dice_sides: Some(FormulaOrValue::literal(20.0)),
+            dice_modifier: Some(FormulaOrValue::formula("level")),
+            keep_mode: KeepMode::None,
+            keep_count: None,
+            target: Some(FormulaOrValue::literal(15.0)),
+            outcomes: vec![
+                OutcomeDef {
+                    id: "success".to_string(),
+                    enabled: true,
+                    condition: Some("success".to_string()),
+                    effects: vec![Effect::Add {
+                        variable: "wins".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    }],
+                },
+                OutcomeDef {
+                    id: "crit-success".to_string(),
+                    enabled: true,
+                    condition: Some("critical_success".to_string()),
+                    effects: vec![Effect::Add {
+                        variable: "crits".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    }],
+                },
+            ],
+        }];
+        let ctx = ctx_with(vec![
+            VariableDef::input("level", VarKind::Number, Value::Num(3.0)),
+            VariableDef::state("wins", VarKind::Number, Value::Num(0.0)),
+            VariableDef::state("crits", VarKind::Number, Value::Num(0.0)),
+        ]);
+        let mut state = num_state(&[("wins", 0.0), ("crits", 0.0)]);
+        let mut rng = SeededRng::new(7);
+        let trials = 20_000;
+        for _ in 0..trials {
+            attempt_source(&sources, "check", &ctx, &mut state, &mut rng).unwrap();
+        }
+        let rate = state["wins"].as_num().unwrap() / trials as f64;
+        assert!((0.42..=0.48).contains(&rate), "success rate {rate}");
+        assert!(state["crits"].as_num().unwrap() > 0.0);
+    }
+
+    #[test]
+    fn pity_guarantees_drop_by_attempt_20() {
+        let sources = vec![SourceDef {
+            id: "gem-drop".to_string(),
+            kind: SourceKind::Chance,
+            condition: None,
+            probability: Some(FormulaOrValue::formula("pity_chance")),
+            min: None,
+            max: None,
+            dice_count: None,
+            dice_sides: None,
+            dice_modifier: None,
+            keep_mode: KeepMode::None,
+            keep_count: None,
+            target: None,
+            outcomes: vec![OutcomeDef {
+                id: "grant-gem".to_string(),
+                enabled: true,
+                condition: Some("success".to_string()),
+                effects: vec![Effect::GrantItem {
+                    item: "gem".to_string(),
+                    quantity: FormulaOrValue::literal(1.0),
+                }],
+            }],
+        }];
+        let ctx = ctx_with(vec![
+            VariableDef::state("counter_since_drop", VarKind::Number, Value::Num(0.0)),
+            VariableDef::derived(
+                "pity_chance",
+                VarKind::Number,
+                "min(0.05 + 0.05 * counter_since_drop, 1)",
+            ),
+        ]);
+        for seed in [1u64, 2, 3, 99, 12345] {
+            let mut state = num_state(&[("counter_since_drop", 0.0)]);
+            let mut rng = SeededRng::new(seed);
+            let mut dropped_at = None;
+            for attempt in 1..=20 {
+                let outcome =
+                    attempt_source(&sources, "gem-drop", &ctx, &mut state, &mut rng).unwrap();
+                if outcome.success {
+                    dropped_at = Some(attempt);
+                    break;
+                }
+                let counter = state["counter_since_drop"].as_num().unwrap() + 1.0;
+                state.insert("counter_since_drop".to_string(), Value::Num(counter));
+            }
+            assert!(
+                dropped_at.is_some(),
+                "seed {seed} no drop within 20 attempts"
+            );
+        }
+    }
+
+    #[test]
+    fn source_condition_skips_without_consuming_success() {
+        let mut sources = xp_sources();
+        sources[0].condition = Some("false".to_string());
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(0.0),
+        )]);
+        let mut state = num_state(&[("xp", 0.0)]);
+        let mut rng = SeededRng::new(1);
+        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        assert!(outcome.skipped);
+        assert!(!outcome.success);
+        assert_eq!(state["xp"].as_num().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn trigger_cycle_rejected_by_validation() {
+        let mut sources = xp_sources();
+        sources[1].outcomes[0].effects = vec![Effect::TriggerSource {
+            source: "slime".to_string(),
+        }];
+        assert!(validate_sources(&sources).is_err());
+    }
+
+    #[test]
+    fn disabled_outcome_does_not_fire() {
+        let mut sources = xp_sources();
+        sources[0].probability = Some(FormulaOrValue::literal(1.0));
+        sources[1].outcomes[0].enabled = false;
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(0.0),
+        )]);
+        let mut state = num_state(&[("xp", 0.0)]);
+        let mut rng = SeededRng::new(1);
+        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        assert!(outcome.success);
+        assert_eq!(state["xp"].as_num().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn invalid_chance_probability_rejected() {
+        let mut sources = xp_sources();
+        sources[0].probability = Some(FormulaOrValue::literal(1.5));
+        let ctx = ctx_with(vec![]);
+        let mut state = HashMap::new();
+        let mut rng = SeededRng::new(1);
+        assert!(attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).is_err());
+    }
+}

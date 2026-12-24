@@ -10,6 +10,7 @@ pub mod ranges;
 pub mod rng;
 pub mod selection;
 pub mod simulation;
+pub mod sources;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -40,6 +41,9 @@ pub use rng::SeededRng;
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
+};
+pub use sources::{
+    AttemptOutcome, Effect, OutcomeDef, SourceDef, SourceKind, attempt_source, validate_sources,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::{EvalContext, FormulaOrValue, VarKind, VarRole, VariableDef};
