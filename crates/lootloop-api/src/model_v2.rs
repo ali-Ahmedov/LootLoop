@@ -1,6 +1,10 @@
 use serde::Deserialize;
 
-use lootloop_core::{CoreError, ProjectV2, Result, SCHEMA_VERSION_V2};
+use lootloop_core::{
+    CoreError, EvalContext, ProjectV2, Result, SCHEMA_VERSION_V2, ScenarioDef, SeededRng,
+    curves_map, exact_source_success_probability, merged_inputs, percentile, run_scenario,
+    sample_mean,
+};
 
 #[derive(Debug, Deserialize)]
 struct ProjectEnvelopeV2 {
@@ -18,6 +22,69 @@ pub fn parse_project_v2(json: &str) -> Result<ProjectV2> {
         )));
     }
     Ok(envelope.project)
+}
+
+pub fn scenario_report(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    seed: u64,
+) -> Result<serde_json::Value> {
+    let curves = curves_map(&project.curves)?;
+    let inputs = merged_inputs(scenario, &project.profiles)?;
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
+    let exact = match exact_source_success_probability(
+        &project.sources,
+        &scenario.source_id,
+        &project.variables,
+        &ctx,
+    ) {
+        Ok(p) => serde_json::json!({ "exact_success_probability": p }),
+        Err(CoreError::Unsupported(message)) => {
+            serde_json::json!({ "unsupported": message })
+        }
+        Err(e) => return Err(e),
+    };
+    let mut rng = SeededRng::new(seed);
+    let result = run_scenario(
+        &project.sources,
+        scenario,
+        &project.variables,
+        &project.profiles,
+        curves,
+        &mut rng,
+    )?;
+    let final_state: serde_json::Map<String, serde_json::Value> = result
+        .final_state
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                serde_json::to_value(v).unwrap_or(serde_json::Value::Null),
+            )
+        })
+        .collect();
+    let samples = if result.samples.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::json!({
+            "count": result.samples.len(),
+            "mean": sample_mean(&result.samples),
+            "p50": percentile(&result.samples, 50.0),
+            "p90": percentile(&result.samples, 90.0),
+        })
+    };
+    Ok(serde_json::json!({
+        "project": project.id,
+        "scenario": scenario.id,
+        "source": scenario.source_id,
+        "seed": seed,
+        "exact": exact,
+        "attempts_done": result.attempts_done,
+        "stopped_by": result.stopped_by,
+        "grants_total": result.grants_total,
+        "final_state": final_state,
+        "samples": samples,
+    }))
 }
 
 #[cfg(test)]
@@ -275,6 +342,20 @@ mod tests {
         .unwrap();
         let kills = result.final_state["kills"].as_num().unwrap();
         assert!((40.0..=80.0).contains(&kills), "kills {kills}");
+    }
+
+    #[test]
+    fn scenario_report_combines_exact_and_simulation() {
+        let project = parse_project_v2(D20_CASE).unwrap();
+        let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
+        assert_eq!(report["scenario"], "checks");
+        assert_eq!(report["exact"]["exact_success_probability"], 0.45);
+        assert_eq!(report["attempts_done"], 100);
+
+        let project = parse_project_v2(PITY_CASE).unwrap();
+        let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
+        assert!(report["exact"]["unsupported"].is_string());
+        assert_eq!(report["grants_total"]["gem"], 1.0);
     }
 
     #[test]
