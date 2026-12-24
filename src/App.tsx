@@ -78,6 +78,16 @@ interface Notice {
   text: string;
 }
 
+function isSavedSummary(e: unknown): e is SavedProjectSummary {
+  return (
+    e !== null &&
+    typeof e === "object" &&
+    typeof (e as { id: unknown }).id === "string" &&
+    typeof (e as { name: unknown }).name === "string" &&
+    typeof (e as { updated_at: unknown }).updated_at === "number"
+  );
+}
+
 function App() {
   const [activeId, setActiveId] = useState<SectionId>("projects");
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -107,6 +117,7 @@ function App() {
   const [panelBusy, setPanelBusy] = useState(false);
   const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
   const [selectedSavedId, setSelectedSavedId] = useState("");
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const [seedText, setSeedText] = useState("42");
   const [iterationsText, setIterationsText] = useState("1000");
   const [running, setRunning] = useState(false);
@@ -135,26 +146,37 @@ function App() {
       try {
         const raw = await invoke<unknown>("list_projects_command");
         if (cancelled || !Array.isArray(raw)) return;
-        const summaries = raw.filter(
-          (e): e is SavedProjectSummary =>
-            e !== null &&
-            typeof e === "object" &&
-            typeof (e as { id: unknown }).id === "string" &&
-            typeof (e as { name: unknown }).name === "string" &&
-            typeof (e as { updated_at: unknown }).updated_at === "number",
-        );
-        setSavedProjects(summaries);
-        const first = summaries[0];
-        if (first) {
-          setSelectedSavedId(first.id);
-          const loaded = await invoke<Project | null>("load_project_command", { id: first.id });
-          if (!cancelled && loaded !== null) {
-            const parsed = parseProjectJson(JSON.stringify(loaded));
-            if (parsed.ok) {
-              setProject(parsed.project);
-              setActiveTableId(parsed.project.reward_tables[0]?.id ?? null);
+        const summaries = raw.filter(isSavedSummary);
+        let firstError: string | null = null;
+        let loadedOk = false;
+        for (const summary of summaries) {
+          if (cancelled) return;
+          try {
+            const loaded = await invoke<Project | null>("load_project_command", {
+              id: summary.id,
+            });
+            if (loaded === null) {
+              firstError = `saved project ${summary.id} no longer exists`;
+              continue;
             }
+            const parsed = parseProjectJson(JSON.stringify(loaded));
+            if (!parsed.ok) {
+              firstError = parsed.error;
+              continue;
+            }
+            if (cancelled) return;
+            setProject(parsed.project);
+            setSavedSnapshot(JSON.stringify(parsed.project));
+            setActiveTableId(parsed.project.reward_tables[0]?.id ?? null);
+            setSelectedSavedId(summary.id);
+            loadedOk = true;
+            break;
+          } catch (error) {
+            firstError = errorText(error);
           }
+        }
+        if (!cancelled && !loadedOk && summaries.length > 0) {
+          showError(`Saved projects could not be loaded: ${firstError ?? "none were readable"}`);
         }
       } catch {
         return;
@@ -177,6 +199,7 @@ function App() {
   const simSource =
     project?.reward_sources.find((s) => s.id === simSourceId) ?? project?.reward_sources[0];
   const formIssues = project === null ? [] : projectFormIssues(project);
+  const dirtyUnsaved = project !== null && JSON.stringify(project) !== savedSnapshot;
 
   const showError = (text: string) => setNotice({ kind: "error", text });
   const showInfo = (text: string) => setNotice({ kind: "info", text });
@@ -262,6 +285,7 @@ function App() {
   function createProject() {
     setProject(emptyProject());
     setActiveTableId(null);
+    setSavedSnapshot(null);
     resetDrafts();
     showInfo("Project created locally. Export JSON to save a copy.");
   }
@@ -471,6 +495,7 @@ function App() {
       return;
     }
     setProject(result.project);
+    setSavedSnapshot(null);
     setActiveTableId(result.project.reward_tables[0]?.id ?? null);
     resetDrafts();
     const issues = projectFormIssues(result.project);
@@ -484,14 +509,7 @@ function App() {
   async function refreshSavedProjects(): Promise<SavedProjectSummary[]> {
     const raw = await invoke<unknown>("list_projects_command");
     if (!Array.isArray(raw)) throw new Error("saved project list must be an array");
-    const summaries = raw.filter(
-      (e): e is SavedProjectSummary =>
-        e !== null &&
-        typeof e === "object" &&
-        typeof (e as { id: unknown }).id === "string" &&
-        typeof (e as { name: unknown }).name === "string" &&
-        typeof (e as { updated_at: unknown }).updated_at === "number",
-    );
+    const summaries = raw.filter(isSavedSummary);
     setSavedProjects(summaries);
     return summaries;
   }
@@ -500,9 +518,9 @@ function App() {
     if (project === null) return;
     try {
       await invoke("save_project_command", { project });
-      const summaries = await refreshSavedProjects();
+      await refreshSavedProjects();
       setSelectedSavedId(project.id);
-      void summaries;
+      setSavedSnapshot(JSON.stringify(project));
       showInfo("Project saved.");
     } catch (error) {
       showError(errorText(error));
@@ -511,6 +529,9 @@ function App() {
 
   async function loadSavedProject() {
     if (selectedSavedId === "") return;
+    if (dirtyUnsaved && !window.confirm("Discard unsaved changes and load the saved project?")) {
+      return;
+    }
     try {
       const loaded = await invoke<Project | null>("load_project_command", {
         id: selectedSavedId,
@@ -526,6 +547,7 @@ function App() {
         return;
       }
       setProject(parsed.project);
+      setSavedSnapshot(JSON.stringify(parsed.project));
       setActiveTableId(parsed.project.reward_tables[0]?.id ?? null);
       resetDrafts();
       showInfo("Project loaded.");
@@ -539,11 +561,23 @@ function App() {
     if (!window.confirm("Delete the selected saved project? This cannot be undone.")) {
       return;
     }
+    const wasCurrent = project?.id === selectedSavedId;
     try {
-      await invoke("delete_project_command", { id: selectedSavedId });
+      const deleted = await invoke<boolean>("delete_project_command", { id: selectedSavedId });
       const summaries = await refreshSavedProjects();
       setSelectedSavedId(summaries[0]?.id ?? "");
-      showInfo("Saved project deleted.");
+      if (!deleted) {
+        showError("Saved project no longer exists.");
+        return;
+      }
+      if (wasCurrent) {
+        setProject(null);
+        setActiveTableId(null);
+        setSavedSnapshot(null);
+        showInfo("Saved project deleted and unloaded.");
+      } else {
+        showInfo("Saved project deleted.");
+      }
     } catch (error) {
       showError(errorText(error));
     }
@@ -1692,6 +1726,7 @@ function App() {
           </select>
         </label>
         <span className="spacer" />
+        {dirtyUnsaved && <span className="muted">Unsaved changes</span>}
         <span className="version">in development</span>
       </header>
       <div className="body">

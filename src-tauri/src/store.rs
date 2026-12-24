@@ -1,6 +1,6 @@
 use lootloop_core::ensure_valid;
 use lootloop_core::model::Project;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::fmt;
 use std::path::Path;
@@ -47,6 +47,7 @@ fn now_millis() -> i64 {
 
 pub struct Store {
     connection: Connection,
+    path: std::path::PathBuf,
 }
 
 impl Store {
@@ -56,12 +57,30 @@ impl Store {
                 .map_err(|e| StoreError::Db(format!("cannot create data directory: {e}")))?;
         }
         let connection = Connection::open(path).map_err(db_err)?;
-        let store = Self { connection };
+        let mut store = Self {
+            connection,
+            path: path.to_path_buf(),
+        };
         store.migrate()?;
         Ok(store)
     }
 
-    fn migrate(&self) -> StoreResult<()> {
+    fn backup_before_migration(&self) -> StoreResult<()> {
+        let metadata = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(_) => return Ok(()),
+        };
+        if metadata.len() == 0 {
+            return Ok(());
+        }
+        let backup = self.path.with_extension(format!("db.bak-{}", now_millis()));
+        std::fs::copy(&self.path, &backup).map_err(|e| {
+            StoreError::Db(format!("cannot back up database before migration: {e}"))
+        })?;
+        Ok(())
+    }
+
+    fn migrate(&mut self) -> StoreResult<()> {
         let version: i64 = self
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -72,27 +91,27 @@ impl Store {
             )));
         }
         if version == 0 {
-            self.connection
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS projects (
-                        id TEXT PRIMARY KEY,
-                        name TEXT NOT NULL,
-                        payload TEXT NOT NULL,
-                        updated_at INTEGER NOT NULL
-                    );",
-                )
+            self.backup_before_migration()?;
+            let tx = self.connection.transaction().map_err(db_err)?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );",
+            )
+            .map_err(db_err)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(db_err)?;
-            self.connection
-                .pragma_update(None, "user_version", SCHEMA_VERSION)
-                .map_err(db_err)?;
+            tx.commit().map_err(db_err)?;
         }
         Ok(())
     }
 
     pub fn save(&self, project: &Project) -> StoreResult<()> {
         ensure_valid(project).map_err(|e| StoreError::Validation(e.to_string()))?;
-        let payload =
-            serde_json::to_string(project).map_err(|e| StoreError::Db(e.to_string()))?;
+        let payload = serde_json::to_string(project).map_err(|e| StoreError::Db(e.to_string()))?;
         self.connection
             .execute(
                 "INSERT INTO projects (id, name, payload, updated_at)
@@ -131,16 +150,22 @@ impl Store {
     pub fn load(&self, id: &str) -> StoreResult<Option<Project>> {
         let payload: Option<String> = self
             .connection
-            .query_row("SELECT payload FROM projects WHERE id = ?1", params![id], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT payload FROM projects WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(db_err)?;
         match payload {
             None => Ok(None),
-            Some(text) => serde_json::from_str(&text).map(Some).map_err(|e| {
-                StoreError::Db(format!("corrupt stored project {id}: {e}"))
-            }),
+            Some(text) => {
+                let project: Project = serde_json::from_str(&text)
+                    .map_err(|e| StoreError::Db(format!("corrupt stored project {id}: {e}")))?;
+                ensure_valid(&project)
+                    .map_err(|e| StoreError::Db(format!("corrupt stored project {id}: {e}")))?;
+                Ok(Some(project))
+            }
         }
     }
 
@@ -150,20 +175,6 @@ impl Store {
             .execute("DELETE FROM projects WHERE id = ?1", params![id])
             .map_err(db_err)?;
         Ok(changed > 0)
-    }
-}
-
-trait Optional<T> {
-    fn optional(self) -> Result<Option<T>, rusqlite::Error>;
-}
-
-impl<T> Optional<T> for Result<T, rusqlite::Error> {
-    fn optional(self) -> Result<Option<T>, rusqlite::Error> {
-        match self {
-            Ok(value) => Ok(Some(value)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(error) => Err(error),
-        }
     }
 }
 
@@ -218,6 +229,68 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn reopen_is_idempotent_and_preserves_data() {
+        let (store, path) = temp_store("reopen");
+        store.save(&sample_project()).unwrap();
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.load("demo").unwrap(), Some(sample_project()));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn future_schema_version_is_rejected() {
+        let (store, path) = temp_store("future");
+        store
+            .connection
+            .pragma_update(None, "user_version", 99i64)
+            .unwrap();
+        drop(store);
+        match Store::open(&path) {
+            Ok(_) => panic!("expected future schema version to be rejected"),
+            Err(err) => {
+                assert!(
+                    err.to_string()
+                        .contains("unsupported database schema version: 99")
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn non_sqlite_file_is_rejected() {
+        let dir = std::env::temp_dir().join(format!(
+            "lootloop-store-test-{}-garbage",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("junk.db");
+        std::fs::write(&path, b"this is not a sqlite database").unwrap();
+        assert!(Store::open(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_rejects_semantically_corrupt_payload() {
+        let (store, path) = temp_store("semantic-corrupt");
+        let mut project = sample_project();
+        project.reward_tables[0].outcomes[0].item_id = "dangling".to_string();
+        let payload = serde_json::to_string(&project).unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO projects (id, name, payload, updated_at) VALUES ('demo', 'Demo', ?1, 1)",
+                params![payload],
+            )
+            .unwrap();
+        let err = store.load("demo").unwrap_err();
+        assert!(err.to_string().contains("corrupt stored project demo"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

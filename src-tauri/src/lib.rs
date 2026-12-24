@@ -53,9 +53,11 @@ async fn evaluate_assertions_command(
     assertions: Vec<Assertion>,
 ) -> Result<ApiEnvelope<Vec<AssertionResult>>, ApiError> {
     let project = project_from_value(project)?;
-    tauri::async_runtime::spawn_blocking(move || evaluate_assertions(&project, &source_id, &assertions))
-        .await
-        .map_err(|e| ApiError::internal(format!("assertion task failed: {e}")))?
+    tauri::async_runtime::spawn_blocking(move || {
+        evaluate_assertions(&project, &source_id, &assertions)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("assertion task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -89,9 +91,7 @@ async fn save_project_command(
 }
 
 #[tauri::command]
-async fn list_projects_command(
-    app: tauri::AppHandle,
-) -> Result<Vec<ProjectSummary>, ApiError> {
+async fn list_projects_command(app: tauri::AppHandle) -> Result<Vec<ProjectSummary>, ApiError> {
     let path = db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = Store::open(&path).map_err(store_error)?;
@@ -116,10 +116,7 @@ async fn load_project_command(
 }
 
 #[tauri::command]
-async fn delete_project_command(
-    app: tauri::AppHandle,
-    id: String,
-) -> Result<bool, ApiError> {
+async fn delete_project_command(app: tauri::AppHandle, id: String) -> Result<bool, ApiError> {
     let path = db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = Store::open(&path).map_err(store_error)?;
