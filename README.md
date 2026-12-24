@@ -47,10 +47,10 @@ Build it with `cargo build -p lootloop-cli` (binary:
 `target/debug/lootloop-cli.exe`, or `target/release/` for release builds).
 
 ```
-lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]
-lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]
+lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]
-lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]
+lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
 lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema
@@ -64,7 +64,9 @@ per attempt. `report` combines the exact result (or an explicit
 unsupported marker) with one seeded simulation. `migrate` converts a
 v1 project file to v2 (pretty JSON to stdout, or to `--out FILE`).
 
-Successful commands print one JSON object to stdout. Exit codes: `0` ok,
+Successful commands print one JSON object to stdout (`--out FILE` on
+`run`/`report`/`sweep`/`migrate` writes the JSON to a file instead and
+prints a short confirmation). Exit codes: `0` ok,
 `2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
 error, `6` exact probability unsupported for this source. Example project
 files (the five specification worked cases plus genre presets) live in
