@@ -1,3 +1,55 @@
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Comparison {
+    AtLeast,
+    AtMost,
+    Near,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssertionOutcome {
+    pub passed: bool,
+    pub observed: Option<f64>,
+    pub expected: f64,
+}
+
+pub fn check_statistic(
+    observed: Option<f64>,
+    comparison: Comparison,
+    expected: f64,
+    tolerance: f64,
+) -> AssertionOutcome {
+    let passed = match (observed, comparison) {
+        (Some(value), Comparison::AtLeast) => value >= expected,
+        (Some(value), Comparison::AtMost) => value <= expected,
+        (Some(value), Comparison::Near) => (value - expected).abs() <= tolerance.abs(),
+        (None, _) => false,
+    };
+    AssertionOutcome {
+        passed,
+        observed,
+        expected,
+    }
+}
+
+pub fn check_percentile(
+    samples: &[f64],
+    p: f64,
+    comparison: Comparison,
+    expected: f64,
+    tolerance: f64,
+) -> AssertionOutcome {
+    check_statistic(percentile(samples, p), comparison, expected, tolerance)
+}
+
+pub fn check_mean(
+    samples: &[f64],
+    comparison: Comparison,
+    expected: f64,
+    tolerance: f64,
+) -> AssertionOutcome {
+    check_statistic(mean(samples), comparison, expected, tolerance)
+}
+
 pub fn percentile(samples: &[f64], p: f64) -> Option<f64> {
     if samples.is_empty() || !p.is_finite() || !(0.0..=100.0).contains(&p) {
         return None;
@@ -59,6 +111,19 @@ mod tests {
         assert_eq!(percentile(&[1.0], f64::NAN), None);
         assert_eq!(mean(&[]), None);
         assert_eq!(mean(&[2.0, 4.0]), Some(3.0));
+    }
+
+    #[test]
+    fn statistic_assertions_pass_and_fail() {
+        let samples: Vec<f64> = (0..=100).map(|v| v as f64).collect();
+        assert!(check_percentile(&samples, 90.0, Comparison::AtLeast, 80.0, 0.0).passed);
+        assert!(!check_percentile(&samples, 90.0, Comparison::AtMost, 80.0, 0.0).passed);
+        assert!(check_percentile(&samples, 50.0, Comparison::Near, 52.0, 5.0).passed);
+        assert!(!check_percentile(&samples, 50.0, Comparison::Near, 52.0, 1.0).passed);
+        assert!(check_mean(&samples, Comparison::Near, 50.0, 0.0).passed);
+        let empty = check_mean(&[], Comparison::AtLeast, 0.0, 0.0);
+        assert!(!empty.passed);
+        assert_eq!(empty.observed, None);
     }
 
     #[test]

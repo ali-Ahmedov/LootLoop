@@ -20,7 +20,10 @@ pub(crate) mod test_support;
 pub mod validation;
 pub mod variables;
 
-pub use analysis::{attempts_to_first, mean as sample_mean, percentile};
+pub use analysis::{
+    AssertionOutcome, Comparison, attempts_to_first, check_mean, check_percentile, check_statistic,
+    mean as sample_mean, percentile,
+};
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,
 };
