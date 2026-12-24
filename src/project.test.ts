@@ -254,6 +254,30 @@ describe("importRejection", () => {
   });
 });
 
+describe("project file envelope", () => {
+  it("accepts enveloped and legacy bare project files", () => {
+    const project = validProject();
+    const enveloped = parseProjectJson(JSON.stringify({ schema_version: 1, project }));
+    expect(enveloped.ok).toBe(true);
+    const legacy = parseProjectJson(JSON.stringify(project));
+    expect(legacy.ok).toBe(true);
+  });
+
+  it("rejects unsupported file versions and oversized quantities", () => {
+    expect(
+      parseProjectJson(JSON.stringify({ schema_version: 2, project: validProject() })).ok,
+    ).toBe(false);
+    const oversized = JSON.stringify(validProject()).replace('"min":1', '"min":4294967296');
+    expect(parseProjectJson(oversized).ok).toBe(false);
+  });
+
+  it("flags an empty project id as an import rejection", () => {
+    const project = validProject();
+    project.id = "";
+    expect(importRejection(project)).toContain("id must not be empty");
+  });
+});
+
 describe("nextId", () => {
   it("skips existing ids", () => {
     expect(nextId("item", [])).toBe("item-1");

@@ -36,6 +36,16 @@ exact claims), attempt counts, quantity totals, and total grants.
 Unknown source, invalid project, and zero iterations return structured
 `validation` errors (branch on `code`, not message text).
 
+## Project files
+
+Exported project files are enveloped for versioning:
+`{"schema_version":1,"project":{...}}`. Import accepts that envelope
+(required form for new exports) and, for pre-envelope development files,
+a bare project object with no `schema_version` key. Any other
+`schema_version` value is rejected loudly. Breaking project-shape
+changes bump the file schema version and widen acceptance only during
+migration, mirroring the API envelope policy below.
+
 ## Parsing rule
 
 Always enter through the checked parser, never bare deserialization:

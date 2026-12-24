@@ -60,10 +60,12 @@ function reqArray(record: Record<string, unknown>, key: string, path: string): u
 
 function parseQuantityRange(value: unknown, path: string): QuantityRange {
   if (!isRecord(value)) throw new Error(`${path} must be an object`);
-  return {
-    min: reqInteger(value, "min", path),
-    max: reqInteger(value, "max", path),
-  };
+  const min = reqInteger(value, "min", path);
+  const max = reqInteger(value, "max", path);
+  if (min > 4294967295 || max > 4294967295) {
+    throw new Error(`${path} bounds must fit u32`);
+  }
+  return { min, max };
 }
 
 function parseSelection(value: unknown, path: string): SelectionConfig {
@@ -131,10 +133,23 @@ export function parseProjectJson(text: string): ParseResult {
     if (!isRecord(parsed)) {
       return { ok: false, error: "Project file must contain a JSON object." };
     }
+    let root: Record<string, unknown> = parsed;
+    if ("schema_version" in parsed) {
+      if (parsed.schema_version !== 1) {
+        return {
+          ok: false,
+          error: `unsupported project file schema version: ${String(parsed.schema_version)}`,
+        };
+      }
+      if (!isRecord(parsed.project)) {
+        return { ok: false, error: "project file envelope must contain a project object" };
+      }
+      root = parsed.project;
+    }
     const project: Project = {
-      id: reqString(parsed, "id", "project"),
-      name: reqString(parsed, "name", "project"),
-      items: reqArray(parsed, "items", "project").map((entry, i) => {
+      id: reqString(root, "id", "project"),
+      name: reqString(root, "name", "project"),
+      items: reqArray(root, "items", "project").map((entry, i) => {
         if (!isRecord(entry)) throw new Error(`project.items[${i}] must be an object`);
         const categoryId = optString(entry, "category_id", `project.items[${i}]`);
         return {
@@ -143,17 +158,17 @@ export function parseProjectJson(text: string): ParseResult {
           ...(categoryId === undefined ? {} : { category_id: categoryId }),
         };
       }),
-      categories: reqArray(parsed, "categories", "project").map((entry, i) => {
+      categories: reqArray(root, "categories", "project").map((entry, i) => {
         if (!isRecord(entry)) throw new Error(`project.categories[${i}] must be an object`);
         return {
           id: reqString(entry, "id", `project.categories[${i}]`),
           name: reqString(entry, "name", `project.categories[${i}]`),
         };
       }),
-      variables: reqArray(parsed, "variables", "project").map((entry, i) =>
+      variables: reqArray(root, "variables", "project").map((entry, i) =>
         parseVariable(entry, `project.variables[${i}]`),
       ),
-      reward_sources: reqArray(parsed, "reward_sources", "project").map((entry, i) => {
+      reward_sources: reqArray(root, "reward_sources", "project").map((entry, i) => {
         if (!isRecord(entry)) {
           throw new Error(`project.reward_sources[${i}] must be an object`);
         }
@@ -163,7 +178,7 @@ export function parseProjectJson(text: string): ParseResult {
           table_id: reqString(entry, "table_id", `project.reward_sources[${i}]`),
         };
       }),
-      reward_tables: reqArray(parsed, "reward_tables", "project").map((entry, i) => {
+      reward_tables: reqArray(root, "reward_tables", "project").map((entry, i) => {
         if (!isRecord(entry)) {
           throw new Error(`project.reward_tables[${i}] must be an object`);
         }
@@ -199,6 +214,9 @@ function rangeIssue(range: QuantityRange): string | null {
   if (!Number.isInteger(range.min) || !Number.isInteger(range.max)) {
     return "quantity range bounds must be integers";
   }
+  if (range.min > 4294967295 || range.max > 4294967295) {
+    return "quantity range bounds must fit u32";
+  }
   if (range.min < 1 || range.min > range.max) {
     return `invalid quantity range ${range.min}..=${range.max}`;
   }
@@ -213,6 +231,7 @@ export function importRejection(project: Project): string | null {
 
 export function projectFormIssues(project: Project): string[] {
   const issues: string[] = [];
+  if (project.id.trim() === "") issues.push("id must not be empty");
   if (project.name.trim() === "") issues.push("project name must not be empty");
   duplicateIssues(
     issues,

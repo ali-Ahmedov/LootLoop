@@ -465,7 +465,14 @@ function App() {
 
   function exportProject() {
     if (project === null) return;
-    const blob = new Blob([JSON.stringify(project, null, 2) + "\n"], {
+    const issues = projectFormIssues(project);
+    if (issues.length > 0) {
+      showError(
+        `Export blocked: ${issues.length} issue(s) must be fixed first. First: ${issues[0]}`,
+      );
+      return;
+    }
+    const blob = new Blob([JSON.stringify({ schema_version: 1, project }, null, 2) + "\n"], {
       type: "application/json",
     });
     const link = document.createElement("a");
