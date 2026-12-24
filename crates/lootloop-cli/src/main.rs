@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -26,6 +26,7 @@ enum Command {
         path: String,
         scenario: Option<String>,
         seed: u64,
+        runs: u64,
         out: Option<String>,
     },
     Exact {
@@ -116,6 +117,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut item: Option<String> = None;
     let mut expected = false;
     let mut out_file: Option<String> = None;
+    let mut runs: u64 = 1;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
@@ -138,6 +140,19 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             "--expected" if first == "exact" => {
                 expected = true;
                 i += 1;
+            }
+            "--runs" if first == "run" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--runs requires a value".to_string());
+                };
+                let parsed: u64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid --runs value {value}"))?;
+                if parsed == 0 || parsed > 100_000 {
+                    return Err("--runs must be between 1 and 100000".to_string());
+                }
+                runs = parsed;
+                i += 2;
             }
             "--out" if first == "run" || first == "report" || first == "sweep" => {
                 let Some(value) = args.get(i + 1) else {
@@ -215,6 +230,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             path: path.clone(),
             scenario,
             seed,
+            runs,
             out: out_file,
         })
     } else {
@@ -269,11 +285,59 @@ fn run_command(
     path: &str,
     scenario_id: &Option<String>,
     seed: u64,
+    runs: u64,
     out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    if runs > 1 {
+        let results = lootloop_api::run_repeated(
+            &project.sources,
+            &scenario,
+            &project.variables,
+            &project.profiles,
+            curves,
+            seed,
+            runs,
+        )
+        .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+        let mut totals: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+        for result in &results {
+            for (item, qty) in &result.grants_total {
+                *totals.entry(item.clone()).or_insert(0.0) += qty;
+            }
+        }
+        let mean_grants: serde_json::Map<String, serde_json::Value> = totals
+            .iter()
+            .map(|(item, total)| (item.clone(), serde_json::json!(total / runs as f64)))
+            .collect();
+        let rows: Vec<serde_json::Value> = results
+            .iter()
+            .enumerate()
+            .map(|(index, result)| {
+                serde_json::json!({
+                    "seed": seed.wrapping_add(index as u64),
+                    "attempts_done": result.attempts_done,
+                    "stopped_by": result.stopped_by,
+                    "grants_total": result.grants_total,
+                })
+            })
+            .collect();
+        return emit(
+            out,
+            serde_json::json!({
+                "ok": true,
+                "command": "run",
+                "scenario": scenario.id,
+                "seed": seed,
+                "runs": runs,
+                "mean_grants_total": mean_grants,
+                "results": rows,
+            })
+            .to_string(),
+        );
+    }
     let mut rng = SeededRng::new(seed);
     let result = run_scenario(
         &project.sources,
@@ -568,8 +632,9 @@ fn main() -> ExitCode {
             path,
             scenario,
             seed,
+            runs,
             out,
-        } => run_command(path, scenario, *seed, out),
+        } => run_command(path, scenario, *seed, *runs, out),
         Command::Exact {
             path,
             scenario,
@@ -622,6 +687,7 @@ mod tests {
                 path: "proj.json".to_string(),
                 scenario: None,
                 seed: DEFAULT_SEED,
+                runs: 1,
                 out: None,
             }
         );
@@ -643,6 +709,7 @@ mod tests {
                 path: "proj.json".to_string(),
                 scenario: Some("farm".to_string()),
                 seed: 7,
+                runs: 1,
                 out: None,
             }
         );
@@ -802,6 +869,35 @@ mod tests {
         );
         assert_eq!(parse_args(&["-V".to_string()]).unwrap(), Command::Version);
         assert!(parse_args(&["--version".to_string(), "x".to_string()]).is_err());
+    }
+
+    #[test]
+    fn parse_runs_flag() {
+        let args = vec![
+            "run".to_string(),
+            "p.json".to_string(),
+            "--runs".to_string(),
+            "5".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Run {
+                path: "p.json".to_string(),
+                scenario: None,
+                seed: DEFAULT_SEED,
+                runs: 5,
+                out: None,
+            }
+        );
+        assert!(
+            parse_args(&[
+                "run".to_string(),
+                "p.json".to_string(),
+                "--runs".to_string(),
+                "0".to_string(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]

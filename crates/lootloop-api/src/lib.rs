@@ -20,7 +20,7 @@ pub use lootloop_core::{
     check_statistic, curves_map, exact_expected_roll_value, exact_source_success_probability,
     exact_success_probability, exact_table_expected_quantity, exact_table_item_probability,
     is_valid_identifier, merged_inputs, percentile, roll_chance, roll_decimal_range, roll_dice,
-    roll_integer_range, run_scenario, run_sweep, sample_mean, validate_sources,
+    roll_integer_range, run_repeated, run_scenario, run_sweep, sample_mean, validate_sources,
 };
 pub use model_v2::{migrate_v1_json, migrate_v1_project, parse_project_v2, scenario_report};
 pub use simulation::{

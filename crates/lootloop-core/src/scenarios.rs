@@ -271,6 +271,36 @@ pub fn run_scenario(
     })
 }
 
+pub fn run_repeated(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    base_seed: u64,
+    runs: u64,
+) -> Result<Vec<RunResult>> {
+    if runs == 0 {
+        return Err(validation(
+            &scenario.id,
+            "repeated runs must be at least 1".to_string(),
+        ));
+    }
+    let mut results = Vec::with_capacity(runs as usize);
+    for index in 0..runs {
+        let mut rng = SeededRng::new(base_seed.wrapping_add(index));
+        results.push(run_scenario(
+            sources,
+            scenario,
+            defs,
+            profiles,
+            curves.clone(),
+            &mut rng,
+        )?);
+    }
+    Ok(results)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SweepRow {
     pub value: Value,
@@ -683,6 +713,56 @@ mod tests {
                 "variable {variable}"
             );
         }
+    }
+
+    #[test]
+    fn repeated_runs_are_deterministic_per_seed() {
+        let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
+        let scenario = ScenarioDef {
+            id: "repeat-run".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(50),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let first = run_repeated(
+            &[chance_source(0.5)],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            10,
+            3,
+        )
+        .unwrap();
+        let second = run_repeated(
+            &[chance_source(0.5)],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            10,
+            3,
+        )
+        .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 3);
+        assert!(
+            run_repeated(
+                &[chance_source(0.5)],
+                &scenario,
+                &defs,
+                &[],
+                HashMap::new(),
+                10,
+                0,
+            )
+            .is_err()
+        );
     }
 
     #[test]
