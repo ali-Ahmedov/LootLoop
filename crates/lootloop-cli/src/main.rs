@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json>\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -30,6 +30,7 @@ enum Command {
         path: String,
         scenario: Option<String>,
         item: Option<String>,
+        expected: bool,
     },
     Validate {
         path: String,
@@ -85,6 +86,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut scenario = None;
     let mut seed = DEFAULT_SEED;
     let mut item: Option<String> = None;
+    let mut expected = false;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
@@ -103,6 +105,10 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 };
                 item = Some(value.clone());
                 i += 2;
+            }
+            "--expected" if first == "exact" => {
+                expected = true;
+                i += 1;
             }
             "--var" if first == "sweep" => {
                 let Some(value) = args.get(i + 1) else {
@@ -174,6 +180,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             path: path.clone(),
             scenario,
             item,
+            expected,
         })
     }
 }
@@ -257,6 +264,7 @@ fn exact_command(
     path: &str,
     scenario_id: &Option<String>,
     item: &Option<String>,
+    expected: bool,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
@@ -265,26 +273,40 @@ fn exact_command(
         .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves);
     if let Some(item_id) = item {
-        let probability = lootloop_api::exact_table_item_probability(
-            &project.sources,
-            &scenario.source_id,
-            item_id,
-            &project.variables,
-            &ctx,
-        )
+        let probability = if expected {
+            lootloop_api::exact_table_expected_quantity(
+                &project.sources,
+                &scenario.source_id,
+                item_id,
+                &project.variables,
+                &ctx,
+            )
+        } else {
+            lootloop_api::exact_table_item_probability(
+                &project.sources,
+                &scenario.source_id,
+                item_id,
+                &project.variables,
+                &ctx,
+            )
+        }
         .map_err(|e| match e {
             lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
             other => (EXIT_RUNTIME, other.to_string()),
         })?;
-        return Ok(serde_json::json!({
+        let mut out = serde_json::json!({
             "ok": true,
             "command": "exact",
             "scenario": scenario.id,
             "source": scenario.source_id,
             "item": item_id,
-            "exact_item_probability": probability,
-        })
-        .to_string());
+        });
+        if expected {
+            out["exact_expected_quantity"] = serde_json::json!(probability);
+        } else {
+            out["exact_item_probability"] = serde_json::json!(probability);
+        }
+        return Ok(out.to_string());
     }
     let probability = exact_source_success_probability(
         &project.sources,
@@ -446,7 +468,8 @@ fn main() -> ExitCode {
             path,
             scenario,
             item,
-        } => exact_command(path, scenario, item),
+            expected,
+        } => exact_command(path, scenario, item, *expected),
         Command::Validate { path } => validate_command(path),
         Command::Migrate { path } => migrate_command(path),
         Command::Report {
@@ -621,6 +644,26 @@ mod tests {
                 path: "p.json".to_string(),
                 scenario: None,
                 seed: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_exact_expected_flag() {
+        let args = vec![
+            "exact".to_string(),
+            "p.json".to_string(),
+            "--item".to_string(),
+            "gold-coin".to_string(),
+            "--expected".to_string(),
+        ];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Exact {
+                path: "p.json".to_string(),
+                scenario: None,
+                item: Some("gold-coin".to_string()),
+                expected: true,
             }
         );
     }
