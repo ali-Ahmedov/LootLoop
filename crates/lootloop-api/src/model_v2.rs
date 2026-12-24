@@ -33,6 +33,7 @@ mod tests {
     const PITY_CASE: &str = include_str!("../../../fixtures/v2/05-pity.v2.json");
     const RPG_PRESET: &str = include_str!("../../../fixtures/v2/presets/rpg-grind.v2.json");
     const GACHA_PRESET: &str = include_str!("../../../fixtures/v2/presets/gacha-pity.v2.json");
+    const LOOTER_PRESET: &str = include_str!("../../../fixtures/v2/presets/looter-shooter.v2.json");
 
     #[test]
     fn all_five_worked_cases_parse() {
@@ -239,6 +240,41 @@ mod tests {
                 result.attempts_done as f64
             );
         }
+    }
+
+    #[test]
+    fn looter_preset_runs_all_scenarios_from_file() {
+        let project = parse_project_v2(LOOTER_PRESET).unwrap();
+        lootloop_core::validate_sources(&project.sources).unwrap();
+
+        let raid = project.scenarios[0].clone();
+        let mut rng = SeededRng::new(5);
+        let result = run_scenario(
+            &project.sources,
+            &raid,
+            &project.variables,
+            &project.profiles,
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 200);
+        assert!(result.grants_total["ammo"] > 0.0);
+        assert_eq!(result.final_state["ammo_spent"].as_num().unwrap(), 5000.0);
+
+        let headshots = project.scenarios[2].clone();
+        let mut rng = SeededRng::new(5);
+        let result = run_scenario(
+            &project.sources,
+            &headshots,
+            &project.variables,
+            &project.profiles,
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        let kills = result.final_state["kills"].as_num().unwrap();
+        assert!((40.0..=80.0).contains(&kills), "kills {kills}");
     }
 
     #[test]
