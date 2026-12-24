@@ -48,11 +48,21 @@ Build it with `cargo build -p lootloop-cli` (binary:
 
 ```
 lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]
-lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]
+lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]
+lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]
 lootloop-cli validate <project.v2.json>
+lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema
 ```
+
+`exact` without `--item` prints the exact success probability of the
+scenario's entry source; with `--item` it prints that item's exact
+probability (table sources); `--expected` switches the value to the
+exact expected roll value, or with `--item` the exact expected quantity
+per attempt. `report` combines the exact result (or an explicit
+unsupported marker) with one seeded simulation. `migrate` converts a
+v1 project file to v2 (pretty JSON to stdout, or to `--out FILE`).
 
 Successful commands print one JSON object to stdout. Exit codes: `0` ok,
 `2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
