@@ -121,6 +121,11 @@
         "count": { "$ref": "#/$defs/formulaOrValue" },
         "sides": { "$ref": "#/$defs/formulaOrValue" },
         "modifier": { "$ref": "#/$defs/formulaOrValue" },
+        "dice_count": { "$ref": "#/$defs/formulaOrValue" },
+        "dice_sides": { "$ref": "#/$defs/formulaOrValue" },
+        "dice_modifier": { "$ref": "#/$defs/formulaOrValue" },
+        "keep_mode": { "enum": ["none", "highest", "lowest"] },
+        "keep_count": { "type": "integer", "minimum": 0 },
         "keep": {
           "type": "object",
           "required": ["mode", "count"],
@@ -131,6 +136,14 @@
         },
         "target": { "$ref": "#/$defs/formulaOrValue" },
         "draws": { "$ref": "#/$defs/formulaOrValue" },
+        "draws_range": {
+          "type": "object",
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
+          }
+        },
         "replacement": { "type": "boolean" },
         "outcomes": { "type": "array", "items": { "$ref": "#/$defs/outcome" } }
       }
@@ -159,6 +172,26 @@
     "effect": {
       "type": "object",
       "required": ["type"],
+      "anyOf": [
+        {
+          "properties": {
+            "type": { "enum": ["add", "subtract", "multiply", "set"] }
+          },
+          "required": ["variable", "value"]
+        },
+        {
+          "properties": {
+            "type": { "const": "grant_item" }
+          },
+          "required": ["item", "quantity"]
+        },
+        {
+          "properties": {
+            "type": { "const": "trigger_source" }
+          },
+          "required": ["source"]
+        }
+      ],
       "properties": {
         "type": {
           "enum": ["add", "subtract", "multiply", "set", "grant_item", "trigger_source"]
@@ -209,6 +242,26 @@
     "stopCondition": {
       "type": "object",
       "required": ["kind"],
+      "anyOf": [
+        {
+          "properties": {
+            "kind": { "const": "attempts" }
+          },
+          "required": ["count"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "level_reached" }
+          },
+          "required": ["variable", "value"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "item_obtained" }
+          },
+          "required": ["item", "quantity"]
+        }
+      ],
       "properties": {
         "kind": { "enum": ["attempts", "level_reached", "item_obtained"] },
         "count": { "type": "integer", "minimum": 0 },

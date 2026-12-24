@@ -19,7 +19,7 @@ pub enum ItemPropertyValue {
 pub struct ItemV2 {
     pub id: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
     #[serde(default)]
     pub properties: HashMap<String, ItemPropertyValue>,

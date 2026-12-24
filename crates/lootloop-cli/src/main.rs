@@ -762,6 +762,8 @@ mod tests {
     fn schema_asset_is_valid_json_with_v2_const() {
         let value: serde_json::Value = serde_json::from_str(SCHEMA_V2).unwrap();
         assert_eq!(value["properties"]["schema_version"]["const"], 2);
+        assert!(SCHEMA_V2.contains("draws_range"));
+        assert!(SCHEMA_V2.contains("dice_count"));
         assert_eq!(
             parse_args(&["schema".to_string()]).unwrap(),
             Command::Schema

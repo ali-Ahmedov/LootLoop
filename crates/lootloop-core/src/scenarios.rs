@@ -21,19 +21,19 @@ pub enum StopCondition {
 pub struct ScenarioDef {
     pub id: String,
     pub source_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     #[serde(default)]
     pub inputs: HashMap<String, Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts_per_hour: Option<f64>,
     #[serde(default)]
     pub stop_conditions: Vec<StopCondition>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_variable: Option<String>,
 }
 

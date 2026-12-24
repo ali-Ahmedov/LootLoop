@@ -81,15 +81,15 @@ pub struct OutcomeDef {
     pub id: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probability: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<crate::model::QuantityRange>,
     #[serde(default)]
     pub effects: Vec<Effect>,
@@ -103,13 +103,13 @@ fn default_true() -> bool {
 pub struct SourceDef {
     pub id: String,
     pub kind: SourceKind,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probability: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<FormulaOrValue>,
     #[serde(default, alias = "count")]
     pub dice_count: Option<FormulaOrValue>,
@@ -119,17 +119,17 @@ pub struct SourceDef {
     pub dice_modifier: Option<FormulaOrValue>,
     #[serde(default)]
     pub keep_mode: KeepMode,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_count: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<KeepDef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draws: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draws_range: Option<crate::model::QuantityRange>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement: Option<bool>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeDef>,

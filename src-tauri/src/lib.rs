@@ -194,8 +194,12 @@ async fn migrate_v1_command(
     let project = project_from_value(project)?;
     tauri::async_runtime::spawn_blocking(move || {
         let migrated = migrate_v1_project(&project);
-        let value = serde_json::to_value(&migrated)
+        let project_value = serde_json::to_value(&migrated)
             .map_err(|e| ApiError::internal(format!("serialize migrated project: {e}")))?;
+        let value = serde_json::json!({
+            "schema_version": 2,
+            "project": project_value,
+        });
         Ok(ApiEnvelope::new(value))
     })
     .await

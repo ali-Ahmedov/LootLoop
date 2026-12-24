@@ -49,6 +49,7 @@ export interface V2Exact {
   exact_expected_attempts?: number;
   unsupported?: string;
   expected_roll_value_unsupported?: string;
+  expected_attempts_unsupported?: string;
 }
 
 export interface V2ScenarioReport {

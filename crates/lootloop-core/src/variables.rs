@@ -61,15 +61,15 @@ pub struct VariableDef {
     pub id: String,
     pub role: VarRole,
     pub kind: VarKind,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula: Option<String>,
     #[serde(default)]
     pub options: Vec<String>,
     #[serde(default)]
     pub updates: Vec<StateUpdate>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_when: Option<String>,
     #[serde(default)]
     pub reset_run_start: bool,
@@ -77,11 +77,11 @@ pub struct VariableDef {
     pub name: String,
     #[serde(default)]
     pub label: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
 }
 
