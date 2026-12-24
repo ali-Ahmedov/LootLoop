@@ -5,13 +5,14 @@ comparing game loot systems — exact probabilities where mathematically
 supported and seeded, reproducible Monte Carlo estimates elsewhere, in a
 deterministic Rust engine.
 
-**Status:** pre-alpha. Project foundation (LL-001) in progress; no release yet.
+**Status:** feature-complete for the v0.1.0 core scope (editor, exact and
+seeded-simulation balance testing, SQLite persistence, Windows installer);
+first tagged release pending. Bundled presets live in `public/presets/`.
 
-**Planned stack:** Tauri 2 · React + TypeScript + Vite · Rust core ·
+**Stack:** Tauri 2 · React + TypeScript + Vite · Rust core ·
 SQLite (application layer) · versioned JSON contracts · Windows 10/11 x64 first.
 
-**Planned license:** MIT (license file to be added with the open-source
-release documentation).
+**License:** MIT — see `LICENSE`.
 
 ## Development
 
@@ -23,14 +24,31 @@ Prerequisites (Windows): Rust with the MSVC toolchain (rustup, default
 npm install
 npm run tauri dev        # desktop app in development mode
 npm run build            # frontend production build (tsc + vite)
+npm test
 npm run typecheck
 npm run format:check
 cargo check --workspace
 cargo fmt --all --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+npm run tauri build    # release exe + NSIS installer under target/release/bundle/
 ```
 
-Rust workspace root members: `src-tauri` today; the engine crate
-`lootloop-core` joins as an independent member in LL-002 (see the project
-board in the workspace `agents/` folder while that layout applies).
+Rust workspace members: `src-tauri` (desktop shell), `crates/lootloop-core`
+(independent deterministic engine), and `crates/lootloop-api` (versioned
+public contracts). A developer with the prerequisites above can build
+and run everything from source with the commands here.
+
+## Privacy & security
+
+LootLoop is offline-first: no accounts, telemetry, analytics, or network
+calls. Project data stays in a local SQLite database (plus JSON files you
+explicitly export/import) and survives uninstallation. See `SECURITY.md`
+for vulnerability reporting and details.
+
+## Documentation
+
+- `CONTRIBUTING.md` — workflow, branch/commit rules, code standards
+- `CHANGELOG.md` — what changed per version
+- `SECURITY.md` — security and privacy posture
+- `docs/RELEASE.md` — maintainer release checklist (build, checksums, tag)
