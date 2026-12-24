@@ -5,6 +5,7 @@ pub enum CoreError {
     Validation(String),
     Unsupported(String),
     Internal(String),
+    Cancelled,
 }
 
 impl fmt::Display for CoreError {
@@ -13,6 +14,7 @@ impl fmt::Display for CoreError {
             CoreError::Validation(message) => write!(f, "validation error: {message}"),
             CoreError::Unsupported(message) => write!(f, "unsupported: {message}"),
             CoreError::Internal(message) => write!(f, "internal error: {message}"),
+            CoreError::Cancelled => write!(f, "cancelled"),
         }
     }
 }

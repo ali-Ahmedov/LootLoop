@@ -122,6 +122,30 @@ pub fn run_scenario(
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
 ) -> Result<RunResult> {
+    run_scenario_inner(sources, scenario, defs, profiles, curves, rng, None)
+}
+
+pub fn run_scenario_cancellable(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<RunResult> {
+    run_scenario_inner(sources, scenario, defs, profiles, curves, rng, Some(cancel))
+}
+
+fn run_scenario_inner(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<RunResult> {
     let inputs = merged_inputs(scenario, profiles)?;
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
@@ -188,6 +212,11 @@ pub fn run_scenario(
     let stopped_by: Option<String>;
 
     loop {
+        if let Some(flag) = cancel
+            && flag.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(crate::error::CoreError::Cancelled);
+        }
         if let Some(d) = duration
             && attempts_done >= d
         {
@@ -938,6 +967,60 @@ mod tests {
         .unwrap();
         assert_eq!(result.attempts_done, 5);
         assert_eq!(result.samples, vec![20.0, 40.0, 60.0, 80.0, 100.0]);
+    }
+
+    #[test]
+    fn cancellable_run_stops_when_flag_set() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let scenario = ScenarioDef {
+            id: "cancel-run".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(100),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let preset = AtomicBool::new(true);
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario_cancellable(
+            &[chance_source(0.5)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+            &preset,
+        );
+        assert!(matches!(result, Err(crate::error::CoreError::Cancelled)));
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let flag_clone = flag.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            flag_clone.store(true, Ordering::Relaxed);
+        });
+        let long_scenario = ScenarioDef {
+            attempts: Some(10_000_000),
+            ..scenario.clone()
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario_cancellable(
+            &[chance_source(0.5)],
+            &long_scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+            &flag,
+        );
+        handle.join().unwrap();
+        assert!(matches!(result, Err(crate::error::CoreError::Cancelled)));
     }
 
     #[test]

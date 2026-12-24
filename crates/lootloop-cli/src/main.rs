@@ -18,7 +18,7 @@ fn exit_for_core(error: &lootloop_core::CoreError) -> u8 {
     match error {
         lootloop_core::CoreError::Validation(_) => EXIT_VALIDATION,
         lootloop_core::CoreError::Unsupported(_) => EXIT_UNSUPPORTED,
-        lootloop_core::CoreError::Internal(_) => EXIT_RUNTIME,
+        lootloop_core::CoreError::Internal(_) | lootloop_core::CoreError::Cancelled => EXIT_RUNTIME,
     }
 }
 

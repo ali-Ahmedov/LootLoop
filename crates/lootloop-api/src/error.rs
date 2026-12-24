@@ -43,6 +43,7 @@ impl From<CoreError> for ApiError {
             CoreError::Validation(message) => Self::validation(message),
             CoreError::Unsupported(message) => Self::unsupported(message),
             CoreError::Internal(message) => Self::internal(message),
+            CoreError::Cancelled => Self::validation("cancelled".to_string()),
         }
     }
 }
