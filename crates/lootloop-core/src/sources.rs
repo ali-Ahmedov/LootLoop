@@ -239,8 +239,24 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
             }
         }
         SourceKind::Dice => {
-            required(&source.dice_count, &source.id, "dice_count")?;
-            required(&source.dice_sides, &source.id, "dice_sides")?;
+            let count = required(&source.dice_count, &source.id, "dice_count")?;
+            let sides = required(&source.dice_sides, &source.id, "dice_sides")?;
+            if let FormulaOrValue::Literal(v) = count
+                && (v.fract() != 0.0 || *v < 1.0 || *v > 100.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("dice_count literal {v} outside 1..=100"),
+                ));
+            }
+            if let FormulaOrValue::Literal(v) = sides
+                && (v.fract() != 0.0 || *v < 2.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("dice_sides literal {v} below minimum 2"),
+                ));
+            }
             let needs_target = source.outcomes.iter().any(|o| {
                 o.condition.as_deref().is_some_and(|c| {
                     condition_references(c, &["success", "critical_success", "critical_failure"])
@@ -1627,6 +1643,26 @@ mod tests {
             exact_expected_roll_value(&[dice], "check", &defs, &ctx).unwrap(),
             7.0
         );
+    }
+
+    #[test]
+    fn validate_sources_checks_literal_dice_bounds() {
+        let base = SourceDef {
+            id: "d".to_string(),
+            kind: SourceKind::Dice,
+            dice_count: Some(FormulaOrValue::literal(1.0)),
+            dice_sides: Some(FormulaOrValue::literal(20.0)),
+            ..SourceDef::default()
+        };
+        validate_sources(std::slice::from_ref(&base)).unwrap();
+
+        let mut bad_count = base.clone();
+        bad_count.dice_count = Some(FormulaOrValue::literal(0.0));
+        assert!(validate_sources(&[bad_count]).is_err());
+
+        let mut bad_sides = base;
+        bad_sides.dice_sides = Some(FormulaOrValue::literal(1.0));
+        assert!(validate_sources(&[bad_sides]).is_err());
     }
 
     #[test]
