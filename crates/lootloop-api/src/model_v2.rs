@@ -149,6 +149,22 @@ mod tests {
     }
 
     #[test]
+    fn d20_case_exact_probability_from_file() {
+        let project = parse_project_v2(D20_CASE).unwrap();
+        let scenario = project.scenarios[0].clone();
+        let inputs = lootloop_core::merged_inputs(&scenario, &project.profiles).unwrap();
+        let ctx = EvalContext::new(project.variables.clone(), inputs, HashMap::new());
+        let p = lootloop_core::exact_source_success_probability(
+            &project.sources,
+            &scenario.source_id,
+            &project.variables,
+            &ctx,
+        )
+        .unwrap();
+        assert!((p - 0.45).abs() < 1e-12, "p {p}");
+    }
+
+    #[test]
     fn wrong_schema_version_rejected() {
         assert!(parse_project_v2("{\"schema_version\":1,\"project\":{}}").is_err());
         assert!(parse_project_v2("not json").is_err());

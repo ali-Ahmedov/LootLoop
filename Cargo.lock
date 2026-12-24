@@ -1894,6 +1894,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lootloop-cli"
+version = "0.1.0"
+dependencies = [
+ "lootloop-api",
+ "lootloop-core",
+ "serde_json",
+]
+
+[[package]]
 name = "lootloop-core"
 version = "0.1.0"
 dependencies = [

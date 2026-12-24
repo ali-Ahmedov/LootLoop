@@ -70,6 +70,12 @@ pub enum Effect {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeepDef {
+    pub mode: KeepMode,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OutcomeDef {
     pub id: String,
@@ -109,12 +115,14 @@ pub struct SourceDef {
     pub dice_count: Option<FormulaOrValue>,
     #[serde(default, alias = "sides")]
     pub dice_sides: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, alias = "modifier")]
     pub dice_modifier: Option<FormulaOrValue>,
     #[serde(default)]
     pub keep_mode: KeepMode,
     #[serde(default)]
     pub keep_count: Option<u32>,
+    #[serde(default)]
+    pub keep: Option<KeepDef>,
     #[serde(default)]
     pub target: Option<FormulaOrValue>,
     #[serde(default)]
@@ -372,8 +380,16 @@ pub fn exact_source_success_probability(
                 ));
             }
             let mut spec = DiceSpec::new(count as u32, sides as u32, modifier);
-            spec.keep_mode = source.keep_mode;
-            spec.keep_count = source.keep_count.unwrap_or(count as u32);
+            spec.keep_mode = source
+                .keep
+                .as_ref()
+                .map(|k| k.mode)
+                .unwrap_or(source.keep_mode);
+            spec.keep_count = source
+                .keep
+                .as_ref()
+                .map(|k| k.count)
+                .unwrap_or_else(|| source.keep_count.unwrap_or(count as u32));
             spec.target = Some(target);
             crate::dice::exact_success_probability(&spec)
                 .map_err(|e| validation(entry_id, e.to_string()))
@@ -607,8 +623,16 @@ fn attempt_inner(
                 ));
             }
             let mut spec = DiceSpec::new(count as u32, sides as u32, modifier);
-            spec.keep_mode = source.keep_mode;
-            spec.keep_count = source.keep_count.unwrap_or(count as u32);
+            spec.keep_mode = source
+                .keep
+                .as_ref()
+                .map(|k| k.mode)
+                .unwrap_or(source.keep_mode);
+            spec.keep_count = source
+                .keep
+                .as_ref()
+                .map(|k| k.count)
+                .unwrap_or_else(|| source.keep_count.unwrap_or(count as u32));
             if let Some(target_field) = &source.target {
                 spec.target = Some(as_int(
                     eval_num(ctx, state, &roll, entry_id, target_field)?,
@@ -815,6 +839,7 @@ mod tests {
                 dice_sides: None,
                 dice_modifier: None,
                 keep_mode: KeepMode::None,
+                keep: None,
                 keep_count: None,
                 target: None,
                 draws: None,
@@ -843,6 +868,7 @@ mod tests {
                 dice_sides: None,
                 dice_modifier: None,
                 keep_mode: KeepMode::None,
+                keep: None,
                 keep_count: None,
                 target: None,
                 draws: None,
@@ -896,6 +922,7 @@ mod tests {
             dice_sides: Some(FormulaOrValue::literal(20.0)),
             dice_modifier: Some(FormulaOrValue::formula("level")),
             keep_mode: KeepMode::None,
+            keep: None,
             keep_count: None,
             target: Some(FormulaOrValue::literal(15.0)),
             draws: None,
@@ -958,6 +985,7 @@ mod tests {
             dice_sides: None,
             dice_modifier: None,
             keep_mode: KeepMode::None,
+            keep: None,
             keep_count: None,
             target: None,
             draws: None,

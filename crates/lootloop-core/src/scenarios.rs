@@ -50,14 +50,10 @@ fn validation(scenario_id: &str, message: String) -> CoreError {
     CoreError::Validation(format!("scenario {scenario_id}: {message}"))
 }
 
-pub fn run_scenario(
-    sources: &[SourceDef],
+pub fn merged_inputs(
     scenario: &ScenarioDef,
-    defs: &[VariableDef],
     profiles: &[ProfileDef],
-    curves: HashMap<String, crate::formula::Curve>,
-    rng: &mut SeededRng,
-) -> Result<RunResult> {
+) -> Result<HashMap<String, Value>> {
     let mut inputs: HashMap<String, Value> = HashMap::new();
     if let Some(profile_id) = &scenario.profile_id {
         let profile = profiles
@@ -67,6 +63,18 @@ pub fn run_scenario(
         inputs.extend(profile.inputs.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
     inputs.extend(scenario.inputs.iter().map(|(k, v)| (k.clone(), v.clone())));
+    Ok(inputs)
+}
+
+pub fn run_scenario(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+) -> Result<RunResult> {
+    let inputs = merged_inputs(scenario, profiles)?;
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
@@ -333,6 +341,7 @@ mod tests {
             dice_sides: None,
             dice_modifier: None,
             keep_mode: crate::dice::KeepMode::None,
+            keep: None,
             keep_count: None,
             target: None,
             draws: None,
