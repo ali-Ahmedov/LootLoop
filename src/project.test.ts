@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { emptyProject, nextId, type Project } from "./model";
 import {
   errorText,
+  importRejection,
   parseAssertionResultsEnvelope,
   parseCompareEnvelope,
   parseExactEnvelope,
@@ -240,6 +241,16 @@ describe("assertion and compare envelope parsing", () => {
     });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.comparison.outcomes[0].outcome_id).toBe("a");
+  });
+});
+
+describe("importRejection", () => {
+  it("accepts a valid project and rejects a dangling reference", () => {
+    expect(importRejection(validProject())).toBeNull();
+    const project = validProject();
+    project.reward_tables[0].outcomes[0].item_id = "missing";
+    const rejection = importRejection(project);
+    expect(rejection).toContain("item_id");
   });
 });
 

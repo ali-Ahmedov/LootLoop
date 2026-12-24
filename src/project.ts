@@ -205,6 +205,12 @@ function rangeIssue(range: QuantityRange): string | null {
   return null;
 }
 
+export function importRejection(project: Project): string | null {
+  const issues = projectFormIssues(project);
+  if (issues.length === 0) return null;
+  return `${issues.length} issue(s) must be fixed first. First: ${issues[0]}`;
+}
+
 export function projectFormIssues(project: Project): string[] {
   const issues: string[] = [];
   if (project.name.trim() === "") issues.push("project name must not be empty");

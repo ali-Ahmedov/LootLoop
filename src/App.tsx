@@ -18,6 +18,7 @@ import {
   errorText,
   parseAssertionResultsEnvelope,
   parseCompareEnvelope,
+  importRejection,
   parseExactEnvelope,
   parseProjectJson,
   parseSimulationEnvelope,
@@ -486,24 +487,24 @@ function App() {
         project.reward_sources.length > 0 ||
         project.variables.length > 0 ||
         project.name !== "Untitled project");
-    if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
-      return;
-    }
     const result = parseProjectJson(await file.text());
     if (!result.ok) {
       showError(`Could not import that file: ${result.error}`);
+      return;
+    }
+    const rejection = importRejection(result.project);
+    if (rejection !== null) {
+      showError(`Import rejected: ${rejection}`);
+      return;
+    }
+    if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
       return;
     }
     setProject(result.project);
     setSavedSnapshot(null);
     setActiveTableId(result.project.reward_tables[0]?.id ?? null);
     resetDrafts();
-    const issues = projectFormIssues(result.project);
-    if (issues.length > 0) {
-      showError(`Project imported with ${issues.length} issue(s). First: ${issues[0]}`);
-    } else {
-      showInfo("Project imported.");
-    }
+    showInfo("Project imported.");
   }
 
   async function refreshSavedProjects(): Promise<SavedProjectSummary[]> {
