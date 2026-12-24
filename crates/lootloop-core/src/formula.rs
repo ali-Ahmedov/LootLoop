@@ -151,6 +151,11 @@ pub struct Curve {
 
 impl Curve {
     pub fn evaluate(&self, x: f64) -> FormulaResult<f64> {
+        if !x.is_finite() {
+            return Err(FormulaError::Overflow(
+                "curve input is not finite".to_string(),
+            ));
+        }
         if self.points.is_empty() {
             return Err(FormulaError::Overflow("curve has no points".to_string()));
         }

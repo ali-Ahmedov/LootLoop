@@ -79,7 +79,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         return Ok(Command::Help);
     };
     match first.as_str() {
-        "--help" | "-h" | "help" => return Ok(Command::Help),
+        "--help" | "-h" | "help" => {
+            if args.len() != 1 {
+                return Err("--help takes no arguments".to_string());
+            }
+            return Ok(Command::Help);
+        }
         "--version" | "-V" | "version" => {
             if args.len() != 1 {
                 return Err("--version takes no arguments".to_string());
@@ -134,6 +139,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut attempts = false;
     let mut out_file: Option<String> = None;
     let mut runs: u64 = 1;
+    let mut runs_given = false;
+    let mut seed_given = false;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
@@ -143,6 +150,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--scenario requires a value".to_string());
                 };
+                if scenario.is_some() {
+                    return Err("--scenario given twice".to_string());
+                }
                 scenario = Some(value.clone());
                 i += 2;
             }
@@ -150,6 +160,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--item requires a value".to_string());
                 };
+                if item.is_some() {
+                    return Err("--item given twice".to_string());
+                }
                 item = Some(value.clone());
                 i += 2;
             }
@@ -171,6 +184,10 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 if parsed == 0 || parsed > 100_000 {
                     return Err("--runs must be between 1 and 100000".to_string());
                 }
+                if runs_given {
+                    return Err("--runs given twice".to_string());
+                }
+                runs_given = true;
                 runs = parsed;
                 i += 2;
             }
@@ -188,6 +205,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--var requires a value".to_string());
                 };
+                if sweep_variable.is_some() {
+                    return Err("--var given twice".to_string());
+                }
                 sweep_variable = Some(value.clone());
                 i += 2;
             }
@@ -209,6 +229,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 if parsed.is_empty() {
                     return Err("--values must list at least one value".to_string());
                 }
+                if sweep_values.is_some() {
+                    return Err("--values given twice".to_string());
+                }
                 sweep_values = Some(parsed);
                 i += 2;
             }
@@ -216,6 +239,10 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
                 };
+                if seed_given {
+                    return Err("--seed given twice".to_string());
+                }
+                seed_given = true;
                 seed = value
                     .parse::<u64>()
                     .map_err(|_| format!("invalid seed {value}"))?;
@@ -320,51 +347,13 @@ fn run_command(
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     if runs > 1 {
-        let results = lootloop_api::run_repeated(
-            &project.sources,
-            &scenario,
-            &project.variables,
-            &project.profiles,
-            curves,
-            seed,
-            runs,
-        )
-        .map_err(map_core)?;
-        let mut totals: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
-        for result in &results {
-            for (item, qty) in &result.grants_total {
-                *totals.entry(item.clone()).or_insert(0.0) += qty;
-            }
+        let mut report = lootloop_api::scenario_report_multi(&project, &scenario, seed, runs)
+            .map_err(map_core)?;
+        if let Some(object) = report.as_object_mut() {
+            object.insert("ok".to_string(), serde_json::json!(true));
+            object.insert("command".to_string(), serde_json::json!("run"));
         }
-        let mean_grants: serde_json::Map<String, serde_json::Value> = totals
-            .iter()
-            .map(|(item, total)| (item.clone(), serde_json::json!(total / runs as f64)))
-            .collect();
-        let rows: Vec<serde_json::Value> = results
-            .iter()
-            .enumerate()
-            .map(|(index, result)| {
-                serde_json::json!({
-                    "seed": seed.wrapping_add(index as u64),
-                    "attempts_done": result.attempts_done,
-                    "stopped_by": result.stopped_by,
-                    "grants_total": result.grants_total,
-                })
-            })
-            .collect();
-        return emit(
-            out,
-            serde_json::json!({
-                "ok": true,
-                "command": "run",
-                "scenario": scenario.id,
-                "seed": seed,
-                "runs": runs,
-                "mean_grants_total": mean_grants,
-                "results": rows,
-            })
-            .to_string(),
-        );
+        return emit(out, report.to_string());
     }
     let mut rng = SeededRng::new(seed);
     let result = run_scenario(

@@ -337,6 +337,7 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     )
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
+    lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
     for scenario in &project.scenarios {
         if !project.sources.iter().any(|s| s.id == scenario.source_id) {
             return Err(CoreError::Validation(format!(
@@ -718,6 +719,7 @@ mod tests {
         });
         let reparsed = parse_project_v2(&envelope.to_string()).unwrap();
         assert_eq!(reparsed.id, project.id);
+        assert!(!serde_json::to_string(&reparsed).unwrap().contains(":null"));
         lootloop_core::validate_sources(&reparsed.sources).unwrap();
 
         let scenario = reparsed.scenarios[0].clone();

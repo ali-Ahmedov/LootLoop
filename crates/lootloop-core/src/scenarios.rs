@@ -48,7 +48,7 @@ pub struct RunResult {
     pub samples: Vec<f64>,
 }
 
-fn validate_effect_targets(
+pub fn validate_effect_targets(
     defs: &[VariableDef],
     sources: &[crate::sources::SourceDef],
     scenario_id: &str,

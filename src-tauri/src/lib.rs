@@ -20,12 +20,7 @@ fn store_error(error: StoreError) -> ApiError {
 }
 
 fn core_error_to_api(error: CoreError) -> ApiError {
-    match error {
-        CoreError::Internal(message) => ApiError::internal(message),
-        CoreError::Validation(message) | CoreError::Unsupported(message) => {
-            ApiError::validation(message)
-        }
-    }
+    ApiError::from(error)
 }
 
 fn db_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, ApiError> {
