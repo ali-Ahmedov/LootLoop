@@ -10,7 +10,9 @@ pub use comparison::{
 pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
 pub use lootloop_core::{
-    Assertion, AssertionComparison, AssertionResult, AssertionTarget, ComparisonResult,
+    Assertion, AssertionComparison, AssertionResult, AssertionTarget, ComparisonResult, DiceRoll,
+    DiceSpec, EvalContext, FormulaError, KeepMode, VarKind, VarRole, VariableDef,
+    exact_success_probability, roll_chance, roll_decimal_range, roll_dice, roll_integer_range,
 };
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
@@ -19,3 +21,34 @@ pub use simulation::{
 pub use version::{
     CURRENT_SCHEMA_VERSION, MAX_SUPPORTED_SCHEMA_VERSION, MIN_SUPPORTED_SCHEMA_VERSION,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn reexported_engine_surface_works() {
+        let mut spec = DiceSpec::new(1, 20, 3);
+        spec.target = Some(15);
+        let p = exact_success_probability(&spec).unwrap();
+        assert!((p - 0.45).abs() < 1e-12, "p {p}");
+
+        let ctx = EvalContext::new(
+            vec![
+                VariableDef::input(
+                    "base_price",
+                    VarKind::Number,
+                    lootloop_core::FormulaValue::Num(250.0),
+                ),
+                VariableDef::derived("sell_value", VarKind::Number, "round(base_price * 1.5)"),
+            ],
+            HashMap::new(),
+            HashMap::new(),
+        );
+        assert_eq!(
+            ctx.resolve("sell_value").unwrap(),
+            lootloop_core::FormulaValue::Num(375.0)
+        );
+    }
+}
