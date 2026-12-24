@@ -6,6 +6,7 @@ pub mod exact;
 pub mod formula;
 pub mod mechanic;
 pub mod model;
+pub mod ranges;
 pub mod rng;
 pub mod selection;
 pub mod simulation;
@@ -34,6 +35,7 @@ pub use formula::{
     eval_formula, parse as parse_formula,
 };
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
+pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 pub use rng::SeededRng;
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{
