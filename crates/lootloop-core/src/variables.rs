@@ -286,6 +286,60 @@ impl EvalContext {
                     }
                 }
             }
+            if def.role == VarRole::State {
+                let mut texts: Vec<String> = Vec::new();
+                if let Some(when) = &def.reset_when {
+                    texts.push(when.clone());
+                }
+                for update in &def.updates {
+                    match &update.effect {
+                        Effect::Add { value, .. }
+                        | Effect::Subtract { value, .. }
+                        | Effect::Multiply { value, .. }
+                        | Effect::Set { value, .. } => {
+                            if let FormulaOrValue::Formula(text) = value {
+                                texts.push(text.clone());
+                            }
+                        }
+                        Effect::GrantItem { quantity, .. } => match quantity {
+                            crate::sources::GrantQuantity::Amount(field) => {
+                                if let FormulaOrValue::Formula(text) = field {
+                                    texts.push(text.clone());
+                                }
+                            }
+                            crate::sources::GrantQuantity::Range { min, max } => {
+                                for field in [min, max] {
+                                    if let FormulaOrValue::Formula(text) = field {
+                                        texts.push(text.clone());
+                                    }
+                                }
+                            }
+                        },
+                        Effect::TriggerSource { .. } => {}
+                    }
+                }
+                for text in &texts {
+                    let ast = crate::formula::parse(text)?;
+                    let mut referenced = Vec::new();
+                    crate::formula::collect_variables(&ast, &mut referenced);
+                    const ROLL_NAMES: &[&str] = &[
+                        "roll_value",
+                        "roll_kept",
+                        "success",
+                        "critical_success",
+                        "critical_failure",
+                        "selected_outcome",
+                    ];
+                    for name in &referenced {
+                        if ROLL_NAMES.contains(&name.as_str()) {
+                            return Err(FormulaError::UnknownName(format!(
+                                "{name} is not available in state updates for {}",
+                                def.id
+                            )));
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -546,6 +600,25 @@ mod tests {
             &[],
         );
         assert!(malformed.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_roll_references_in_state_updates() {
+        let mut counter = VariableDef::state("counter", VarKind::Number, Value::Num(0.0));
+        counter.updates = vec![StateUpdate {
+            on: UpdateTrigger::Attempt,
+            effect: Effect::Add {
+                variable: "counter".to_string(),
+                value: FormulaOrValue::formula("roll_value"),
+            },
+        }];
+        let c = ctx(vec![counter], &[]);
+        assert!(matches!(c.validate(), Err(FormulaError::UnknownName(_))));
+
+        let mut reset = VariableDef::state("other", VarKind::Number, Value::Num(0.0));
+        reset.reset_when = Some("success".to_string());
+        let c = ctx(vec![reset], &[]);
+        assert!(c.validate().is_err());
     }
 
     #[test]
