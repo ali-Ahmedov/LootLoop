@@ -4,8 +4,8 @@ use lootloop_core::model::{SelectionConfig as V1SelectionConfig, VariableValue};
 use lootloop_core::{
     CategoryV2, CoreError, EvalContext, FormulaOrValue, FormulaValue, ItemV2, OutcomeDef,
     ProjectV2, Result, SCHEMA_VERSION_V2, ScenarioDef, SeededRng, SourceDef, SourceKind, VarKind,
-    VariableDef, curves_map, exact_source_success_probability, merged_inputs, percentile,
-    run_scenario, sample_mean,
+    VariableDef, curves_map, exact_expected_roll_value, exact_source_success_probability,
+    merged_inputs, percentile, run_scenario, sample_mean,
 };
 
 #[derive(Debug, Deserialize)]
@@ -34,7 +34,7 @@ pub fn scenario_report(
     let curves = curves_map(&project.curves)?;
     let inputs = merged_inputs(scenario, &project.profiles)?;
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
-    let exact = match exact_source_success_probability(
+    let mut exact = match exact_source_success_probability(
         &project.sources,
         &scenario.source_id,
         &project.variables,
@@ -46,6 +46,20 @@ pub fn scenario_report(
         }
         Err(e) => return Err(e),
     };
+    match exact_expected_roll_value(
+        &project.sources,
+        &scenario.source_id,
+        &project.variables,
+        &ctx,
+    ) {
+        Ok(v) => {
+            exact["exact_expected_roll_value"] = serde_json::json!(v);
+        }
+        Err(CoreError::Unsupported(message)) => {
+            exact["expected_roll_value_unsupported"] = serde_json::json!(message);
+        }
+        Err(e) => return Err(e),
+    }
     let mut rng = SeededRng::new(seed);
     let result = run_scenario(
         &project.sources,
@@ -457,11 +471,13 @@ mod tests {
         let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
         assert_eq!(report["scenario"], "checks");
         assert_eq!(report["exact"]["exact_success_probability"], 0.45);
+        assert_eq!(report["exact"]["exact_expected_roll_value"], 13.5);
         assert_eq!(report["attempts_done"], 100);
 
         let project = parse_project_v2(PITY_CASE).unwrap();
         let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
         assert!(report["exact"]["unsupported"].is_string());
+        assert!(report["exact"]["expected_roll_value_unsupported"].is_string());
         assert_eq!(report["grants_total"]["gem"], 1.0);
     }
 
