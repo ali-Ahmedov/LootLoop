@@ -6,6 +6,7 @@ pub mod exact;
 pub mod formula;
 pub mod mechanic;
 pub mod model;
+pub mod model_v2;
 pub mod ranges;
 pub mod rng;
 pub mod scenarios;
@@ -37,6 +38,10 @@ pub use formula::{
     eval_formula, parse as parse_formula,
 };
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
+pub use model_v2::{
+    CategoryV2, CurveDef, CurvePoint, ItemPropertyValue, ItemV2, ProfileDef, ProjectV2,
+    SCHEMA_VERSION_V2,
+};
 pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 pub use rng::SeededRng;
 pub use scenarios::{RunResult, ScenarioDef, StopCondition, run_scenario};
@@ -45,7 +50,8 @@ pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
 };
 pub use sources::{
-    AttemptOutcome, Effect, OutcomeDef, SourceDef, SourceKind, attempt_source, validate_sources,
+    AttemptOutcome, Effect, GrantQuantity, OutcomeDef, SourceDef, SourceKind, attempt_source,
+    validate_sources,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;

@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "case-xp-drop",
+    "name": "XP Drop",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "xp",
+        "name": "XP",
+        "label": "Experience points",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "unit": "xp"
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "slime",
+        "name": "Slime",
+        "kind": "chance",
+        "probability": 0.25,
+        "outcomes": [
+          {
+            "id": "xp-roll",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              { "type": "trigger_source", "source": "xp-range" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "xp-range",
+        "name": "XP Range",
+        "kind": "integer_range",
+        "min": 10,
+        "max": 20,
+        "outcomes": [
+          {
+            "id": "grant-xp",
+            "enabled": true,
+            "effects": [
+              { "type": "add", "variable": "xp", "value": "roll_value" }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [],
+    "scenarios": [
+      { "id": "farm", "name": "Farm slimes", "source_id": "slime", "inputs": {}, "attempts": 1000, "stop_conditions": [] }
+    ]
+  }
+}

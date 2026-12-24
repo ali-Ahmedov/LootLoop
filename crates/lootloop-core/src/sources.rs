@@ -11,13 +11,33 @@ use crate::variables::{EvalContext, FormulaOrValue};
 
 pub const MAX_TRIGGER_DEPTH: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceKind {
+    #[default]
     Chance,
     IntegerRange,
     DecimalRange,
     Dice,
+    WeightedSingle,
+    IndependentRolls,
+    MultipleWeighted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum GrantQuantity {
+    Amount(FormulaOrValue),
+    Range {
+        min: FormulaOrValue,
+        max: FormulaOrValue,
+    },
+}
+
+impl GrantQuantity {
+    pub fn amount(value: FormulaOrValue) -> Self {
+        GrantQuantity::Amount(value)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,20 +61,28 @@ pub enum Effect {
     },
     GrantItem {
         item: String,
-        quantity: FormulaOrValue,
+        quantity: GrantQuantity,
     },
     TriggerSource {
         source: String,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OutcomeDef {
     pub id: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
     pub condition: Option<String>,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub weight: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub probability: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub quantity: Option<crate::model::QuantityRange>,
     #[serde(default)]
     pub effects: Vec<Effect>,
 }
@@ -63,7 +91,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceDef {
     pub id: String,
     pub kind: SourceKind,
@@ -87,6 +115,10 @@ pub struct SourceDef {
     pub keep_count: Option<u32>,
     #[serde(default)]
     pub target: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub draws: Option<FormulaOrValue>,
+    #[serde(default)]
+    pub replacement: Option<bool>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeDef>,
 }
@@ -370,6 +402,15 @@ fn attempt_inner(
             );
             (rolled.success.unwrap_or(false), Some(rolled.total as f64))
         }
+        SourceKind::WeightedSingle
+        | SourceKind::IndependentRolls
+        | SourceKind::MultipleWeighted => {
+            return Err(validation(
+                entry_id,
+                "table source kinds execute via v1 selection; v2 attempt_source does not run them yet"
+                    .to_string(),
+            ));
+        }
     };
 
     let mut run = AttemptRun {
@@ -450,7 +491,24 @@ pub(crate) fn apply_effect(
             Ok(())
         }
         Effect::GrantItem { item, quantity } => {
-            let qty = eval_num(ctx, state, roll, source_id, quantity)?;
+            let qty = match quantity {
+                GrantQuantity::Amount(field) => eval_num(ctx, state, roll, source_id, field)?,
+                GrantQuantity::Range { min, max } => {
+                    let lo = as_int(
+                        eval_num(ctx, state, roll, source_id, min)?,
+                        source_id,
+                        "grant quantity min",
+                    )?;
+                    let hi = as_int(
+                        eval_num(ctx, state, roll, source_id, max)?,
+                        source_id,
+                        "grant quantity max",
+                    )?;
+                    roll_integer_range(lo, hi, run.rng)
+                        .map_err(|e| validation(source_id, e.to_string()))?
+                        as f64
+                }
+            };
             if !qty.is_finite() || qty < 0.0 {
                 return Err(validation(
                     source_id,
@@ -506,10 +564,16 @@ mod tests {
                 keep_mode: KeepMode::None,
                 keep_count: None,
                 target: None,
+                draws: None,
+                replacement: None,
                 outcomes: vec![OutcomeDef {
                     id: "xp-roll".to_string(),
                     enabled: true,
                     condition: Some("success".to_string()),
+                    item_id: None,
+                    weight: None,
+                    probability: None,
+                    quantity: None,
                     effects: vec![Effect::TriggerSource {
                         source: "xp-range".to_string(),
                     }],
@@ -528,10 +592,16 @@ mod tests {
                 keep_mode: KeepMode::None,
                 keep_count: None,
                 target: None,
+                draws: None,
+                replacement: None,
                 outcomes: vec![OutcomeDef {
                     id: "grant-xp".to_string(),
                     enabled: true,
                     condition: None,
+                    item_id: None,
+                    weight: None,
+                    probability: None,
+                    quantity: None,
                     effects: vec![Effect::Add {
                         variable: "xp".to_string(),
                         value: FormulaOrValue::formula("roll_value"),
@@ -575,11 +645,17 @@ mod tests {
             keep_mode: KeepMode::None,
             keep_count: None,
             target: Some(FormulaOrValue::literal(15.0)),
+            draws: None,
+            replacement: None,
             outcomes: vec![
                 OutcomeDef {
                     id: "success".to_string(),
                     enabled: true,
                     condition: Some("success".to_string()),
+                    item_id: None,
+                    weight: None,
+                    probability: None,
+                    quantity: None,
                     effects: vec![Effect::Add {
                         variable: "wins".to_string(),
                         value: FormulaOrValue::literal(1.0),
@@ -589,6 +665,10 @@ mod tests {
                     id: "crit-success".to_string(),
                     enabled: true,
                     condition: Some("critical_success".to_string()),
+                    item_id: None,
+                    weight: None,
+                    probability: None,
+                    quantity: None,
                     effects: vec![Effect::Add {
                         variable: "crits".to_string(),
                         value: FormulaOrValue::literal(1.0),
@@ -627,13 +707,19 @@ mod tests {
             keep_mode: KeepMode::None,
             keep_count: None,
             target: None,
+            draws: None,
+            replacement: None,
             outcomes: vec![OutcomeDef {
                 id: "grant-gem".to_string(),
                 enabled: true,
                 condition: Some("success".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
                 effects: vec![Effect::GrantItem {
                     item: "gem".to_string(),
-                    quantity: FormulaOrValue::literal(1.0),
+                    quantity: GrantQuantity::amount(FormulaOrValue::literal(1.0)),
                 }],
             }],
         }];

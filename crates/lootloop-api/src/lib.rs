@@ -1,6 +1,7 @@
 pub mod comparison;
 pub mod contract;
 pub mod error;
+pub mod model_v2;
 pub mod simulation;
 pub mod version;
 
@@ -10,13 +11,14 @@ pub use comparison::{
 pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
 pub use lootloop_core::{
-    Assertion, AssertionComparison, AssertionResult, AssertionTarget, AttemptOutcome,
-    ComparisonResult, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError, FormulaOrValue,
-    KeepMode, OutcomeDef, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate,
-    StopCondition, UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source,
-    exact_success_probability, roll_chance, roll_decimal_range, roll_dice, roll_integer_range,
-    run_scenario, validate_sources,
+    Assertion, AssertionComparison, AssertionResult, AssertionTarget, AttemptOutcome, CategoryV2,
+    ComparisonResult, CurveDef, CurvePoint, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError,
+    FormulaOrValue, GrantQuantity, ItemPropertyValue, ItemV2, KeepMode, OutcomeDef, ProfileDef,
+    ProjectV2, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition,
+    UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, exact_success_probability,
+    roll_chance, roll_decimal_range, roll_dice, roll_integer_range, run_scenario, validate_sources,
 };
+pub use model_v2::parse_project_v2;
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
     exact_summary, project_from_value, run_simulation,

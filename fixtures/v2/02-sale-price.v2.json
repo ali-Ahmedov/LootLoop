@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "case-sale-price",
+    "name": "Sale Price",
+    "items": [
+      {
+        "id": "sword",
+        "name": "Sword",
+        "properties": {
+          "sell_value": { "formula": "round(base_price * rarity_multiplier)" },
+          "rarity": { "literal": "rare" }
+        }
+      }
+    ],
+    "categories": [],
+    "variables": [
+      {
+        "id": "base_price",
+        "name": "Base price",
+        "label": "Base price in minor units",
+        "role": "input",
+        "kind": "number",
+        "default": 250,
+        "unit": "cents"
+      },
+      {
+        "id": "rarity_multiplier",
+        "name": "Rarity multiplier",
+        "label": "Price multiplier by rarity",
+        "role": "input",
+        "kind": "number",
+        "default": 1.5
+      }
+    ],
+    "curves": [],
+    "sources": [],
+    "profiles": [],
+    "scenarios": []
+  }
+}

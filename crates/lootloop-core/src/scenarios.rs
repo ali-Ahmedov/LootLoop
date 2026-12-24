@@ -19,7 +19,7 @@ pub enum StopCondition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioDef {
     pub id: String,
-    pub entry_source: String,
+    pub source_id: String,
     #[serde(default)]
     pub attempts: Option<u64>,
     #[serde(default)]
@@ -146,7 +146,7 @@ pub fn run_scenario(
             }
         }
 
-        let outcome = attempt_source(sources, &scenario.entry_source, &ctx, &mut state, rng)
+        let outcome = attempt_source(sources, &scenario.source_id, &ctx, &mut state, rng)
             .map_err(|e| validation(&scenario.id, e.to_string()))?;
         attempts_done += 1;
         for (item, qty) in &outcome.grants {
@@ -254,6 +254,8 @@ mod tests {
             keep_mode: crate::dice::KeepMode::None,
             keep_count: None,
             target: None,
+            draws: None,
+            replacement: None,
             outcomes: vec![],
         }
     }
@@ -266,9 +268,13 @@ mod tests {
             id: "grant-gem".to_string(),
             enabled: true,
             condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
             effects: vec![Effect::GrantItem {
                 item: "gem".to_string(),
-                quantity: FormulaOrValue::literal(1.0),
+                quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(1.0)),
             }],
         }];
         let mut counter =
@@ -299,7 +305,7 @@ mod tests {
         ];
         let scenario = ScenarioDef {
             id: "pity-run".to_string(),
-            entry_source: "roll".to_string(),
+            source_id: "roll".to_string(),
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -336,6 +342,10 @@ mod tests {
             id: "gain".to_string(),
             enabled: true,
             condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
             effects: vec![Effect::Add {
                 variable: "xp".to_string(),
                 value: FormulaOrValue::literal(10.0),
@@ -344,7 +354,7 @@ mod tests {
         let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
         let scenario = ScenarioDef {
             id: "level-run".to_string(),
-            entry_source: "roll".to_string(),
+            source_id: "roll".to_string(),
             attempts: Some(1000),
             hours: None,
             attempts_per_hour: None,
@@ -382,7 +392,7 @@ mod tests {
         let defs = vec![counter];
         let scenario = ScenarioDef {
             id: "reset-run".to_string(),
-            entry_source: "roll".to_string(),
+            source_id: "roll".to_string(),
             attempts: Some(4),
             hours: None,
             attempts_per_hour: None,
@@ -406,7 +416,7 @@ mod tests {
     fn scenario_without_duration_or_stops_rejected() {
         let scenario = ScenarioDef {
             id: "empty".to_string(),
-            entry_source: "roll".to_string(),
+            source_id: "roll".to_string(),
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -430,7 +440,7 @@ mod tests {
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
-            entry_source: "roll".to_string(),
+            source_id: "roll".to_string(),
             attempts: None,
             hours: Some(2.5),
             attempts_per_hour: Some(100.0),

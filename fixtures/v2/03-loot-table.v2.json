@@ -1,0 +1,55 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-classic-boss",
+    "name": "Classic Boss (Weighted)",
+    "items": [
+      { "id": "sword", "name": "Sword", "category_id": "weapons", "properties": {} },
+      { "id": "shield", "name": "Shield", "category_id": "weapons", "properties": {} },
+      { "id": "potion", "name": "Potion", "category_id": "consumables", "properties": {} },
+      { "id": "gold-coin", "name": "Gold Coin", "properties": {} }
+    ],
+    "categories": [
+      { "id": "weapons", "name": "Weapons" },
+      { "id": "consumables", "name": "Consumables" }
+    ],
+    "variables": [
+      {
+        "id": "player_level",
+        "name": "Player level",
+        "label": "Character level",
+        "role": "input",
+        "kind": "number",
+        "default": 10,
+        "unit": "level"
+      },
+      {
+        "id": "season",
+        "name": "Season",
+        "label": "Current season",
+        "role": "input",
+        "kind": "choice",
+        "default": "winter",
+        "options": ["winter", "summer"]
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "boss-table",
+        "name": "Boss Table",
+        "kind": "weighted_single",
+        "outcomes": [
+          { "id": "sword-drop", "item_id": "sword", "weight": 1, "quantity": { "min": 1, "max": 1 }, "enabled": true, "effects": [] },
+          { "id": "shield-drop", "item_id": "shield", "weight": 2, "quantity": { "min": 1, "max": 1 }, "enabled": true, "effects": [] },
+          { "id": "potion-drop", "item_id": "potion", "weight": 9, "quantity": { "min": 1, "max": 2 }, "enabled": true, "effects": [] },
+          { "id": "gold-drop", "item_id": "gold-coin", "weight": 88, "quantity": { "min": 10, "max": 20 }, "enabled": true, "effects": [] }
+        ]
+      }
+    ],
+    "profiles": [],
+    "scenarios": [
+      { "id": "boss-run", "name": "Boss run", "source_id": "boss-table", "inputs": {}, "attempts": 100, "stop_conditions": [] }
+    ]
+  }
+}

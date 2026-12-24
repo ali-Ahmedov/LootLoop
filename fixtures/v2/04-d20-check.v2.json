@@ -1,0 +1,88 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "case-d20-check",
+    "name": "D20 Check",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "level",
+        "name": "Level",
+        "label": "Character level bonus",
+        "role": "input",
+        "kind": "number",
+        "default": 3
+      },
+      {
+        "id": "wins",
+        "name": "Wins",
+        "label": "Successful checks",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "crits",
+        "name": "Criticals",
+        "label": "Critical successes plus critical failures",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "check",
+        "name": "Skill check",
+        "kind": "dice",
+        "count": 1,
+        "sides": 20,
+        "modifier": "level",
+        "keep": { "mode": "none", "count": 1 },
+        "target": 15,
+        "outcomes": [
+          {
+            "id": "success",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              { "type": "add", "variable": "wins", "value": 1 }
+            ]
+          },
+          {
+            "id": "crit-success",
+            "enabled": true,
+            "condition": "critical_success",
+            "effects": [
+              { "type": "add", "variable": "crits", "value": 1 }
+            ]
+          },
+          {
+            "id": "crit-failure",
+            "enabled": true,
+            "condition": "critical_failure",
+            "effects": [
+              { "type": "add", "variable": "crits", "value": 1 }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      { "id": "novice", "name": "Level 3 novice", "inputs": { "level": 3 } }
+    ],
+    "scenarios": [
+      {
+        "id": "checks",
+        "name": "One hundred checks",
+        "source_id": "check",
+        "profile_id": "novice",
+        "inputs": {},
+        "attempts": 100,
+        "stop_conditions": []
+      }
+    ]
+  }
+}

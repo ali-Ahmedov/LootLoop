@@ -1,0 +1,117 @@
+use serde::Deserialize;
+
+use lootloop_core::{CoreError, ProjectV2, Result, SCHEMA_VERSION_V2};
+
+#[derive(Debug, Deserialize)]
+struct ProjectEnvelopeV2 {
+    schema_version: u32,
+    project: ProjectV2,
+}
+
+pub fn parse_project_v2(json: &str) -> Result<ProjectV2> {
+    let envelope: ProjectEnvelopeV2 = serde_json::from_str(json)
+        .map_err(|e| CoreError::Validation(format!("invalid v2 project file: {e}")))?;
+    if envelope.schema_version != SCHEMA_VERSION_V2 {
+        return Err(CoreError::Validation(format!(
+            "unsupported schema_version {} (expected {})",
+            envelope.schema_version, SCHEMA_VERSION_V2
+        )));
+    }
+    Ok(envelope.project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lootloop_core::{EvalContext, FormulaValue, ItemPropertyValue, SeededRng, run_scenario};
+    use std::collections::HashMap;
+
+    const XP_CASE: &str = include_str!("../../../fixtures/v2/01-xp-drop.v2.json");
+    const SALE_CASE: &str = include_str!("../../../fixtures/v2/02-sale-price.v2.json");
+    const LOOT_CASE: &str = include_str!("../../../fixtures/v2/03-loot-table.v2.json");
+    const D20_CASE: &str = include_str!("../../../fixtures/v2/04-d20-check.v2.json");
+    const PITY_CASE: &str = include_str!("../../../fixtures/v2/05-pity.v2.json");
+
+    #[test]
+    fn all_five_worked_cases_parse() {
+        for (label, text) in [
+            ("xp", XP_CASE),
+            ("sale", SALE_CASE),
+            ("loot", LOOT_CASE),
+            ("d20", D20_CASE),
+            ("pity", PITY_CASE),
+        ] {
+            let project = parse_project_v2(text)
+                .unwrap_or_else(|e| panic!("case {label} failed to parse: {e}"));
+            assert!(!project.id.is_empty(), "case {label}");
+        }
+    }
+
+    #[test]
+    fn sale_case_property_formula_and_inputs() {
+        let project = parse_project_v2(SALE_CASE).unwrap();
+        let sword = &project.items[0];
+        assert_eq!(
+            sword.properties["sell_value"],
+            ItemPropertyValue::Formula {
+                formula: "round(base_price * rarity_multiplier)".to_string()
+            }
+        );
+        assert_eq!(
+            sword.properties["rarity"],
+            ItemPropertyValue::Literal {
+                literal: FormulaValue::Choice("rare".to_string())
+            }
+        );
+        let ctx = EvalContext::new(project.variables.clone(), HashMap::new(), HashMap::new());
+        assert_eq!(
+            ctx.eval("round(base_price * rarity_multiplier)").unwrap(),
+            FormulaValue::Num(375.0)
+        );
+    }
+
+    #[test]
+    fn xp_case_runs_from_file() {
+        let project = parse_project_v2(XP_CASE).unwrap();
+        let scenario = project.scenarios[0].clone();
+        let mut rng = SeededRng::new(42);
+        let result = run_scenario(
+            &project.sources,
+            &scenario,
+            &project.variables,
+            HashMap::new(),
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 1000);
+        let mean = result.final_state["xp"].as_num().unwrap() / 1000.0;
+        assert!((3.5..=4.0).contains(&mean), "mean xp per attempt {mean}");
+    }
+
+    #[test]
+    fn pity_case_runs_from_file() {
+        let project = parse_project_v2(PITY_CASE).unwrap();
+        let scenario = project.scenarios[0].clone();
+        for seed in [1u64, 7, 99] {
+            let mut rng = SeededRng::new(seed);
+            let result = run_scenario(
+                &project.sources,
+                &scenario,
+                &project.variables,
+                HashMap::new(),
+                HashMap::new(),
+                &mut rng,
+            )
+            .unwrap();
+            assert!(result.attempts_done <= 20, "seed {seed}");
+            assert_eq!(result.grants_total["gem"], 1.0);
+        }
+    }
+
+    #[test]
+    fn wrong_schema_version_rejected() {
+        assert!(parse_project_v2("{\"schema_version\":1,\"project\":{}}").is_err());
+        assert!(parse_project_v2("not json").is_err());
+    }
+}
