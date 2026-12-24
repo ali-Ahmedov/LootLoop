@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -25,6 +25,7 @@ enum Command {
         path: String,
         scenario: Option<String>,
         seed: u64,
+        out: Option<String>,
     },
     Exact {
         path: String,
@@ -46,11 +47,13 @@ enum Command {
         variable: String,
         values: Vec<f64>,
         seed: u64,
+        out: Option<String>,
     },
     Report {
         path: String,
         scenario: Option<String>,
         seed: u64,
+        out: Option<String>,
     },
 }
 
@@ -105,6 +108,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut seed = DEFAULT_SEED;
     let mut item: Option<String> = None;
     let mut expected = false;
+    let mut out_file: Option<String> = None;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
@@ -127,6 +131,16 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             "--expected" if first == "exact" => {
                 expected = true;
                 i += 1;
+            }
+            "--out" if first == "run" || first == "report" || first == "sweep" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--out requires a value".to_string());
+                };
+                if out_file.is_some() {
+                    return Err("--out given twice".to_string());
+                }
+                out_file = Some(value.clone());
+                i += 2;
             }
             "--var" if first == "sweep" => {
                 let Some(value) = args.get(i + 1) else {
@@ -178,6 +192,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             variable,
             values,
             seed,
+            out: out_file,
         });
     }
     if first == "report" {
@@ -185,6 +200,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             path: path.clone(),
             scenario,
             seed,
+            out: out_file,
         });
     }
     if first == "run" {
@@ -192,6 +208,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             path: path.clone(),
             scenario,
             seed,
+            out: out_file,
         })
     } else {
         Ok(Command::Exact {
@@ -226,10 +243,26 @@ fn select_scenario<'a>(
     }
 }
 
+fn emit(out: &Option<String>, json: String) -> Result<String, (u8, String)> {
+    match out {
+        Some(out_path) => {
+            std::fs::write(out_path, &json)
+                .map_err(|e| (EXIT_IO, format!("cannot write {out_path}: {e}")))?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "written": out_path,
+            })
+            .to_string())
+        }
+        None => Ok(json),
+    }
+}
+
 fn run_command(
     path: &str,
     scenario_id: &Option<String>,
     seed: u64,
+    out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
@@ -264,18 +297,21 @@ fn run_command(
             )
         })
         .collect();
-    Ok(serde_json::json!({
-        "ok": true,
-        "command": "run",
-        "scenario": scenario.id,
-        "seed": seed,
-        "attempts_done": result.attempts_done,
-        "stopped_by": result.stopped_by,
-        "grants_total": result.grants_total,
-        "final_state": final_state,
-        "samples": samples_json,
-    })
-    .to_string())
+    emit(
+        out,
+        serde_json::json!({
+            "ok": true,
+            "command": "run",
+            "scenario": scenario.id,
+            "seed": seed,
+            "attempts_done": result.attempts_done,
+            "stopped_by": result.stopped_by,
+            "grants_total": result.grants_total,
+            "final_state": final_state,
+            "samples": samples_json,
+        })
+        .to_string(),
+    )
 }
 
 fn exact_command(
@@ -372,6 +408,7 @@ fn sweep_command(
     variable: &str,
     values: &[f64],
     seed: u64,
+    out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
@@ -402,27 +439,32 @@ fn sweep_command(
             })
         })
         .collect();
-    Ok(serde_json::json!({
-        "ok": true,
-        "command": "sweep",
-        "scenario": scenario.id,
-        "variable": variable,
-        "seed": seed,
-        "rows": row_json,
-    })
-    .to_string())
+    emit(
+        out,
+        serde_json::json!({
+            "ok": true,
+            "command": "sweep",
+            "scenario": scenario.id,
+            "variable": variable,
+            "seed": seed,
+            "rows": row_json,
+        })
+        .to_string(),
+    )
 }
 
 fn report_command(
     path: &str,
     scenario_id: &Option<String>,
     seed: u64,
+    out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let report = lootloop_api::scenario_report(&project, &scenario, seed)
         .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
-    serde_json::to_string(&report).map_err(|e| (EXIT_RUNTIME, e.to_string()))
+    let json = serde_json::to_string(&report).map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    emit(out, json)
 }
 
 fn migrate_command(path: &str, out: &Option<String>) -> Result<String, (u8, String)> {
@@ -512,7 +554,8 @@ fn main() -> ExitCode {
             path,
             scenario,
             seed,
-        } => run_command(path, scenario, *seed),
+            out,
+        } => run_command(path, scenario, *seed, out),
         Command::Exact {
             path,
             scenario,
@@ -525,14 +568,16 @@ fn main() -> ExitCode {
             path,
             scenario,
             seed,
-        } => report_command(path, scenario, *seed),
+            out,
+        } => report_command(path, scenario, *seed, out),
         Command::Sweep {
             path,
             scenario,
             variable,
             values,
             seed,
-        } => sweep_command(path, scenario, variable, values, *seed),
+            out,
+        } => sweep_command(path, scenario, variable, values, *seed, out),
         Command::Schema => {
             println!("{SCHEMA_V2}");
             return ExitCode::from(EXIT_OK);
@@ -563,6 +608,7 @@ mod tests {
                 path: "proj.json".to_string(),
                 scenario: None,
                 seed: DEFAULT_SEED,
+                out: None,
             }
         );
     }
@@ -583,6 +629,7 @@ mod tests {
                 path: "proj.json".to_string(),
                 scenario: Some("farm".to_string()),
                 seed: 7,
+                out: None,
             }
         );
         let args = vec![
@@ -643,6 +690,7 @@ mod tests {
                 variable: "luck".to_string(),
                 values: vec![0.0, 0.5, 2.0],
                 seed: 9,
+                out: None,
             }
         );
         assert!(parse_args(&["sweep".to_string(), "p.json".to_string()]).is_err());
@@ -707,6 +755,7 @@ mod tests {
                 path: "p.json".to_string(),
                 scenario: None,
                 seed: 3,
+                out: None,
             }
         );
     }
