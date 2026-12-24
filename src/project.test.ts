@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyProject, nextId, type Project } from "./model";
+import { PRESET_FILES, emptyProject, nextId, type Project } from "./model";
 import {
   buildReport,
   errorText,
@@ -343,6 +343,7 @@ describe("bundled presets", () => {
       .filter((f) => f.endsWith(".json"))
       .sort();
     expect(files.length).toBeGreaterThanOrEqual(4);
+    expect(files).toEqual([...PRESET_FILES].sort());
     for (const file of files) {
       const parsed = parseProjectJson(readFileSync(join(dir, file), "utf8"));
       expect(parsed.ok, file).toBe(true);

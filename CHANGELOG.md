@@ -25,4 +25,4 @@ Format follows Keep a Changelog; versioning is SemVer (tags from v0.1.0).
   simulation interface with exact probabilities shown separately from
   estimates (LL-016), assertion and comparison interfaces (LL-017),
   SQLite project persistence (LL-018), and simulation report export
-  (LL-020).
+  (LL-020). Bundled preset projects, one per selection mechanic (LL-021).

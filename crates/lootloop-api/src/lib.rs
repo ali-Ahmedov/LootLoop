@@ -9,7 +9,9 @@ pub use comparison::{
 };
 pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
-pub use lootloop_core::{Assertion, AssertionComparison, AssertionResult, ComparisonResult};
+pub use lootloop_core::{
+    Assertion, AssertionComparison, AssertionResult, AssertionTarget, ComparisonResult,
+};
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,
     exact_summary, project_from_value, run_simulation,

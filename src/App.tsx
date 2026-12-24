@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
 import {
+  PRESET_FILES,
   emptyProject,
   nextId,
   type Assertion,
@@ -75,13 +76,6 @@ const SECTIONS: Section[] = [
   },
 ];
 
-const PRESETS = [
-  { file: "classic-boss-weighted.json", label: "Classic Boss (Weighted)" },
-  { file: "independent-farming.json", label: "Independent Farming" },
-  { file: "chest-multiple-replacement.json", label: "Treasure Chest (Multiple)" },
-  { file: "arena-no-replacement.json", label: "Arena (No Replacement)" },
-];
-
 interface Notice {
   kind: "info" | "error";
   text: string;
@@ -119,7 +113,7 @@ function App() {
   const [itemName, setItemName] = useState("");
   const [itemCategoryId, setItemCategoryId] = useState("");
   const [tableName, setTableName] = useState("");
-  const [presetFile, setPresetFile] = useState(PRESETS[0].file);
+  const [presetFile, setPresetFile] = useState(PRESET_FILES[0]);
   const [variableName, setVariableName] = useState("");
   const [variableKind, setVariableKind] = useState<"numeric" | "tag">("numeric");
   const [variableValue, setVariableValue] = useState("");
@@ -512,6 +506,16 @@ function App() {
     resetDrafts();
   }
 
+  function beginImport(next: Project, needsConfirm: boolean, confirmText: string): boolean {
+    const rejection = importRejection(next);
+    if (rejection !== null) {
+      showError(`Rejected: ${rejection}`);
+      return false;
+    }
+    if (needsConfirm && !window.confirm(confirmText)) return false;
+    return true;
+  }
+
   async function loadPreset() {
     try {
       const response = await fetch(`presets/${presetFile}`);
@@ -521,14 +525,12 @@ function App() {
         showError(`Preset is invalid: ${result.error}`);
         return;
       }
-      const rejection = importRejection(result.project);
-      if (rejection !== null) {
-        showError(`Preset rejected: ${rejection}`);
-        return;
-      }
       if (
-        project !== null &&
-        !window.confirm("Loading a preset will replace the current project. Continue?")
+        !beginImport(
+          result.project,
+          project !== null,
+          "Loading a preset will replace the current project. Continue?",
+        )
       ) {
         return;
       }
@@ -545,9 +547,9 @@ function App() {
         <label>
           Preset
           <select value={presetFile} onChange={(e) => setPresetFile(e.target.value)}>
-            {PRESETS.map((p) => (
-              <option key={p.file} value={p.file}>
-                {p.label}
+            {PRESET_FILES.map((preset) => (
+              <option key={preset} value={preset}>
+                {preset.replace(".json", "").split("-").join(" ")}
               </option>
             ))}
           </select>
@@ -573,12 +575,9 @@ function App() {
       showError(`Could not import that file: ${result.error}`);
       return;
     }
-    const rejection = importRejection(result.project);
-    if (rejection !== null) {
-      showError(`Import rejected: ${rejection}`);
-      return;
-    }
-    if (hasWork && !window.confirm("Importing will replace the current project. Continue?")) {
+    if (
+      !beginImport(result.project, hasWork, "Importing will replace the current project. Continue?")
+    ) {
       return;
     }
     applyImportedProject(result.project);

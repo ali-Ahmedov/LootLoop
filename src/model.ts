@@ -185,6 +185,13 @@ export interface SavedProjectSummary {
   updated_at: number;
 }
 
+export const PRESET_FILES = [
+  "classic-boss-weighted.json",
+  "independent-farming.json",
+  "chest-multiple-replacement.json",
+  "arena-no-replacement.json",
+];
+
 export function nextId(prefix: string, existing: string[]): string {
   let n = existing.length + 1;
   while (existing.includes(`${prefix}-${n}`)) {
