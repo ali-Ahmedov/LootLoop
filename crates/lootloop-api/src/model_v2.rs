@@ -32,6 +32,7 @@ mod tests {
     const D20_CASE: &str = include_str!("../../../fixtures/v2/04-d20-check.v2.json");
     const PITY_CASE: &str = include_str!("../../../fixtures/v2/05-pity.v2.json");
     const RPG_PRESET: &str = include_str!("../../../fixtures/v2/presets/rpg-grind.v2.json");
+    const GACHA_PRESET: &str = include_str!("../../../fixtures/v2/presets/gacha-pity.v2.json");
 
     #[test]
     fn all_five_worked_cases_parse() {
@@ -206,6 +207,38 @@ mod tests {
             lootloop_core::attempts_to_first(&result.samples, 300.0),
             Some(result.attempts_done)
         );
+    }
+
+    #[test]
+    fn gacha_preset_hard_pity_bounds_first_drop() {
+        let project = parse_project_v2(GACHA_PRESET).unwrap();
+        let scenario = project.scenarios[0].clone();
+        for seed in [1u64, 5, 42, 777] {
+            let mut rng = SeededRng::new(seed);
+            let result = run_scenario(
+                &project.sources,
+                &scenario,
+                &project.variables,
+                &project.profiles,
+                HashMap::new(),
+                &mut rng,
+            )
+            .unwrap();
+            assert!(
+                result.attempts_done <= 101,
+                "seed {seed}: {}",
+                result.attempts_done
+            );
+            assert_eq!(result.grants_total["featured-weapon"], 1.0);
+            assert_eq!(
+                result.final_state["gems_spent"].as_num().unwrap(),
+                result.attempts_done as f64 * 160.0
+            );
+            assert_eq!(
+                result.final_state["pulls"].as_num().unwrap(),
+                result.attempts_done as f64
+            );
+        }
     }
 
     #[test]

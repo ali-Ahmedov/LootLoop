@@ -1,0 +1,117 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-gacha-pity",
+    "name": "Gacha Pity",
+    "items": [
+      {
+        "id": "featured-weapon",
+        "name": "Featured Weapon",
+        "category_id": "weapons",
+        "properties": {
+          "rarity": { "literal": "featured" },
+          "sell_value": { "literal": 0 }
+        }
+      },
+      {
+        "id": "standard-weapon",
+        "name": "Standard Weapon",
+        "category_id": "weapons",
+        "properties": {}
+      }
+    ],
+    "categories": [{ "id": "weapons", "name": "Weapons" }],
+    "variables": [
+      {
+        "id": "pulls",
+        "name": "Pulls",
+        "label": "Total pulls made",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "updates": [
+          {
+            "on": "attempt",
+            "effect": { "type": "add", "variable": "pulls", "value": 1 }
+          },
+          {
+            "on": "attempt",
+            "effect": { "type": "add", "variable": "gems_spent", "value": 160 }
+          }
+        ]
+      },
+      {
+        "id": "gems_spent",
+        "name": "Gems spent",
+        "label": "Premium currency spent",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "counter_since_featured",
+        "name": "Pulls since featured",
+        "label": "Failed pulls since the last featured weapon",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "updates": [
+          {
+            "on": "failure",
+            "effect": { "type": "add", "variable": "counter_since_featured", "value": 1 }
+          },
+          {
+            "on": "success",
+            "effect": { "type": "set", "variable": "counter_since_featured", "value": 0 }
+          }
+        ]
+      },
+      {
+        "id": "featured_chance",
+        "name": "Featured chance",
+        "label": "Current featured-weapon probability",
+        "role": "derived",
+        "kind": "number",
+        "formula": "min(0.006 + 0.01 * counter_since_featured, 1)"
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "single-pull",
+        "name": "Single pull",
+        "kind": "chance",
+        "probability": "featured_chance",
+        "outcomes": [
+          {
+            "id": "grant-featured",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "grant_item",
+                "item": "featured-weapon",
+                "quantity": { "min": 1, "max": 1 }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      { "id": "fresh", "name": "Fresh account", "inputs": {} }
+    ],
+    "scenarios": [
+      {
+        "id": "first-featured",
+        "name": "First featured weapon",
+        "source_id": "single-pull",
+        "profile_id": "fresh",
+        "track_variable": "pulls",
+        "stop_conditions": [
+          { "kind": "item_obtained", "item": "featured-weapon", "quantity": 1 }
+        ]
+      }
+    ]
+  }
+}
