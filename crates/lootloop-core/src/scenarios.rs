@@ -80,9 +80,7 @@ pub fn run_scenario(
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
 
     let mut duration: Option<u64> = scenario.attempts;
-    if duration.is_none()
-        && let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour)
-    {
+    if let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour) {
         let product = hours * attempts_per_hour;
         if !product.is_finite() || product < 0.0 || product.fract() != 0.0 {
             return Err(validation(
@@ -90,7 +88,11 @@ pub fn run_scenario(
                 format!("hours * attempts_per_hour = {product} is not a non-negative integer"),
             ));
         }
-        duration = Some(product as u64);
+        let by_hours = product as u64;
+        duration = Some(match duration {
+            Some(d) => d.min(by_hours),
+            None => by_hours,
+        });
     }
     for stop in &scenario.stop_conditions {
         if let StopCondition::Attempts { count } = stop {
@@ -179,7 +181,7 @@ pub fn run_scenario(
             *grants_total.entry(item.clone()).or_insert(0.0) += qty;
         }
 
-        if !outcome.skipped {
+        {
             let mut run = AttemptRun {
                 sources,
                 ctx: &ctx,
@@ -194,8 +196,8 @@ pub fn run_scenario(
                 for update in &def.updates {
                     let fires = match update.on {
                         UpdateTrigger::Attempt => true,
-                        UpdateTrigger::Success => outcome.success,
-                        UpdateTrigger::Failure => !outcome.success,
+                        UpdateTrigger::Success => !outcome.skipped && outcome.success,
+                        UpdateTrigger::Failure => !outcome.skipped && !outcome.success,
                     };
                     if fires {
                         apply_effect(
@@ -763,6 +765,69 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn duration_is_minimum_of_attempts_and_hours() {
+        let scenario = ScenarioDef {
+            id: "min-run".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(100),
+            hours: Some(1.0),
+            attempts_per_hour: Some(10.0),
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.0)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 10);
+    }
+
+    #[test]
+    fn skipped_attempts_still_apply_attempt_updates() {
+        let mut source = chance_source(1.0);
+        source.condition = Some("false".to_string());
+        let mut counter = VariableDef::state("counter", VarKind::Number, Value::Num(0.0));
+        counter.updates = vec![StateUpdate {
+            on: UpdateTrigger::Attempt,
+            effect: Effect::Add {
+                variable: "counter".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            },
+        }];
+        let scenario = ScenarioDef {
+            id: "skip-run".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(3),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[source],
+            &scenario,
+            &[counter],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 3);
+        assert_eq!(result.final_state["counter"].as_num().unwrap(), 3.0);
     }
 
     #[test]

@@ -163,6 +163,15 @@ impl Curve {
         if x >= last.0 {
             return Ok(last.1);
         }
+        if self.interpolation == Interpolation::Step {
+            let mut result = sorted[0].1;
+            for point in &sorted {
+                if x >= point.0 {
+                    result = point.1;
+                }
+            }
+            return Ok(result);
+        }
         for window in sorted.windows(2) {
             let (x0, y0) = window[0];
             let (x1, y1) = window[1];
@@ -661,6 +670,11 @@ fn eval_call(
                 lo.as_num().ok_or_else(|| type_mismatch("number", &lo))?,
                 hi.as_num().ok_or_else(|| type_mismatch("number", &hi))?,
             );
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                return Err(FormulaError::Overflow(
+                    "clamp bounds are not finite or are inverted".to_string(),
+                ));
+            }
             finite(x.clamp(lo, hi))
         }
         "floor" | "ceil" | "round" | "abs" | "sqrt" | "log" | "exp" => {
@@ -920,6 +934,13 @@ mod tests {
                 .unwrap(),
             10.0
         );
+        assert_eq!(
+            eval_formula("step_curve(5)", &vars, &curves)
+                .unwrap()
+                .as_num()
+                .unwrap(),
+            20.0
+        );
     }
 
     #[test]
@@ -943,6 +964,10 @@ mod tests {
         ));
         assert!(matches!(
             eval_formula("sqrt(-1)", &vars_from(&[]), &empty),
+            Err(FormulaError::Overflow(_))
+        ));
+        assert!(matches!(
+            eval_formula("clamp(1, 10, 0)", &vars_from(&[]), &empty),
             Err(FormulaError::Overflow(_))
         ));
         assert!(parse("1 +").is_err());
