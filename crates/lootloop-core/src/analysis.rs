@@ -17,6 +17,16 @@ pub fn percentile(samples: &[f64], p: f64) -> Option<f64> {
     Some(sorted[low] + frac * (sorted[high] - sorted[low]))
 }
 
+pub fn attempts_to_first(samples: &[f64], threshold: f64) -> Option<u64> {
+    if !threshold.is_finite() {
+        return None;
+    }
+    samples
+        .iter()
+        .position(|v| v.is_finite() && *v >= threshold)
+        .map(|index| index as u64 + 1)
+}
+
 pub fn mean(samples: &[f64]) -> Option<f64> {
     let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
@@ -49,5 +59,16 @@ mod tests {
         assert_eq!(percentile(&[1.0], f64::NAN), None);
         assert_eq!(mean(&[]), None);
         assert_eq!(mean(&[2.0, 4.0]), Some(3.0));
+    }
+
+    #[test]
+    fn time_to_target_finds_first_crossing() {
+        let cumulative = [10.0, 20.0, 30.0, 40.0];
+        assert_eq!(attempts_to_first(&cumulative, 25.0), Some(3));
+        assert_eq!(attempts_to_first(&cumulative, 10.0), Some(1));
+        assert_eq!(attempts_to_first(&cumulative, 40.0), Some(4));
+        assert_eq!(attempts_to_first(&cumulative, 41.0), None);
+        assert_eq!(attempts_to_first(&[], 1.0), None);
+        assert_eq!(attempts_to_first(&cumulative, f64::NAN), None);
     }
 }
