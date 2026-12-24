@@ -466,6 +466,26 @@ mod tests {
             lootloop_core::attempts_to_first(&result.samples, 300.0),
             Some(result.attempts_done)
         );
+
+        let shop = project
+            .scenarios
+            .iter()
+            .find(|s| s.id == "shop-run")
+            .unwrap()
+            .clone();
+        let mut rng = SeededRng::new(1);
+        let shop_result = run_scenario(
+            &project.sources,
+            &shop,
+            &project.variables,
+            &project.profiles,
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(shop_result.attempts_done, 10);
+        assert_eq!(shop_result.grants_total["potion"], 2.0);
+        assert_eq!(shop_result.final_state["gold"].as_num().unwrap(), 20.0);
     }
 
     #[test]

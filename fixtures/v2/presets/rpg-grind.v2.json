@@ -11,6 +11,12 @@
           "rarity": { "literal": "common" },
           "sell_value": { "formula": "round(5 * (1 + luck))" }
         }
+      },
+      {
+        "id": "potion",
+        "name": "Potion",
+        "category_id": "materials",
+        "properties": {}
       }
     ],
     "categories": [{ "id": "materials", "name": "Materials" }],
@@ -45,7 +51,7 @@
         "label": "Gold carried",
         "role": "state",
         "kind": "number",
-        "default": 0
+        "default": 120
       },
       {
         "id": "xp_needed",
@@ -117,6 +123,24 @@
             ]
           }
         ]
+      },
+      {
+        "id": "shop-visit",
+        "name": "Shop visit",
+        "kind": "chance",
+        "condition": "gold >= 50",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "buy-potion",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              { "type": "subtract", "variable": "gold", "value": 50 },
+              { "type": "grant_item", "item": "potion", "quantity": { "min": 1, "max": 1 } }
+            ]
+          }
+        ]
       }
     ],
     "profiles": [
@@ -134,6 +158,14 @@
         "stop_conditions": [
           { "kind": "level_reached", "variable": "xp", "value": 300 }
         ]
+      },
+      {
+        "id": "shop-run",
+        "name": "Spend starting gold",
+        "source_id": "shop-visit",
+        "attempts": 10,
+        "track_variable": "gold",
+        "stop_conditions": []
       }
     ]
   }
