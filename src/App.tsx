@@ -28,6 +28,7 @@ import {
   validateRunInputs,
 } from "./project";
 import {
+  V2_PRESET_DESCRIPTIONS,
   V2_PRESET_FILES,
   runV2Scenario,
   validateV2Project,
@@ -1080,6 +1081,7 @@ function App() {
             Load preset
           </button>
         </div>
+        <p>{V2_PRESET_DESCRIPTIONS[v2PresetFile]}</p>
         <label>
           Project JSON
           <textarea

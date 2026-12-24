@@ -6,6 +6,15 @@ export const V2_PRESET_FILES = [
   "looter-shooter.json",
 ];
 
+export const V2_PRESET_DESCRIPTIONS: Record<string, string> = {
+  "rpg-grind.json":
+    "Battle wild monsters for XP and gold (curve-based levels), then spend gold in the shop.",
+  "gacha-pity.json":
+    "Pull for the featured weapon; pity raises the odds until a hard guarantee.",
+  "looter-shooter.json":
+    "Enemy drops, ambush finds, and d20 headshot checks with armor piercing.",
+};
+
 export interface ApiEnvelope<T> {
   schema_version: number;
   data: T;
