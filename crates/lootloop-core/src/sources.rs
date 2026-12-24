@@ -460,10 +460,52 @@ pub fn exact_source_success_probability(
                 ))
             }
         }
-        SourceKind::IndependentRolls | SourceKind::MultipleWeighted => Err(unsupported_exact(
-            entry_id,
-            "exact any-grant probability not implemented for this kind yet",
-        )),
+        SourceKind::IndependentRolls => {
+            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            let mut none_probability = 1.0f64;
+            for outcome in &table.outcomes {
+                if !outcome.enabled {
+                    continue;
+                }
+                let p = outcome.probability.ok_or_else(|| {
+                    validation(
+                        entry_id,
+                        "independent outcome missing probability".to_string(),
+                    )
+                })?;
+                if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                    return Err(validation(
+                        entry_id,
+                        format!("independent probability {p} outside [0, 1]"),
+                    ));
+                }
+                none_probability *= 1.0 - p;
+            }
+            Ok(1.0 - none_probability)
+        }
+        SourceKind::MultipleWeighted => {
+            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            let SelectionConfig::MultipleWeighted { draws, .. } = table.selection else {
+                return Err(unsupported_exact(
+                    entry_id,
+                    "selection is not multiple-weighted",
+                ));
+            };
+            if !table.outcomes.iter().any(|o| o.enabled && o.weight > 0.0) {
+                return Err(unsupported_exact(
+                    entry_id,
+                    "no enabled outcome with positive weight",
+                ));
+            }
+            if draws.min >= 1 {
+                Ok(1.0)
+            } else if draws.max == 0 {
+                Ok(0.0)
+            } else {
+                let span = f64::from(draws.max - draws.min + 1);
+                Ok(f64::from(draws.max - draws.min) / span)
+            }
+        }
     }
 }
 
@@ -1285,6 +1327,64 @@ mod tests {
             ..SourceDef::default()
         };
         assert!(validate_sources(&[table_no_item]).is_err());
+    }
+
+    #[test]
+    fn exact_probabilities_for_independent_and_multiple() {
+        let defs: Vec<VariableDef> = vec![];
+        let ctx = ctx_with(defs.clone());
+
+        let independent = SourceDef {
+            id: "ambush".to_string(),
+            kind: SourceKind::IndependentRolls,
+            outcomes: vec![
+                OutcomeDef {
+                    id: "a".to_string(),
+                    enabled: true,
+                    item_id: Some("stim".to_string()),
+                    probability: Some(FormulaOrValue::literal(0.5)),
+                    ..OutcomeDef::default()
+                },
+                OutcomeDef {
+                    id: "b".to_string(),
+                    enabled: true,
+                    item_id: Some("ammo".to_string()),
+                    probability: Some(FormulaOrValue::literal(0.5)),
+                    ..OutcomeDef::default()
+                },
+            ],
+            ..SourceDef::default()
+        };
+        assert_eq!(
+            exact_source_success_probability(&[independent], "ambush", &defs, &ctx).unwrap(),
+            0.75
+        );
+
+        let mut multiple = SourceDef {
+            id: "multi".to_string(),
+            kind: SourceKind::MultipleWeighted,
+            draws: Some(FormulaOrValue::literal(2.0)),
+            replacement: Some(true),
+            outcomes: vec![OutcomeDef {
+                id: "a".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::literal(1.0)),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert_eq!(
+            exact_source_success_probability(std::slice::from_ref(&multiple), "multi", &defs, &ctx)
+                .unwrap(),
+            1.0
+        );
+        multiple.draws = Some(FormulaOrValue::literal(0.0));
+        assert_eq!(
+            exact_source_success_probability(std::slice::from_ref(&multiple), "multi", &defs, &ctx)
+                .unwrap(),
+            0.0
+        );
     }
 
     #[test]
