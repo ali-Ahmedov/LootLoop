@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::formula::Value;
+use crate::model_v2::ProfileDef;
 use crate::rng::SeededRng;
 use crate::sources::{AttemptRun, SourceDef, apply_effect, attempt_source};
 use crate::variables::{EvalContext, UpdateTrigger, VarRole, VariableDef};
@@ -16,10 +17,14 @@ pub enum StopCondition {
     ItemObtained { item: String, quantity: f64 },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioDef {
     pub id: String,
     pub source_id: String,
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    #[serde(default)]
+    pub inputs: HashMap<String, Value>,
     #[serde(default)]
     pub attempts: Option<u64>,
     #[serde(default)]
@@ -46,10 +51,19 @@ pub fn run_scenario(
     sources: &[SourceDef],
     scenario: &ScenarioDef,
     defs: &[VariableDef],
-    inputs: HashMap<String, Value>,
+    profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
 ) -> Result<RunResult> {
+    let mut inputs: HashMap<String, Value> = HashMap::new();
+    if let Some(profile_id) = &scenario.profile_id {
+        let profile = profiles
+            .iter()
+            .find(|p| &p.id == profile_id)
+            .ok_or_else(|| validation(&scenario.id, format!("unknown profile {profile_id}")))?;
+        inputs.extend(profile.inputs.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    inputs.extend(scenario.inputs.iter().map(|(k, v)| (k.clone(), v.clone())));
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
@@ -306,6 +320,8 @@ mod tests {
         let scenario = ScenarioDef {
             id: "pity-run".to_string(),
             source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -320,7 +336,7 @@ mod tests {
                 &[source.clone()],
                 &scenario,
                 &defs,
-                HashMap::new(),
+                &[],
                 HashMap::new(),
                 &mut rng,
             )
@@ -355,6 +371,8 @@ mod tests {
         let scenario = ScenarioDef {
             id: "level-run".to_string(),
             source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
             attempts: Some(1000),
             hours: None,
             attempts_per_hour: None,
@@ -364,15 +382,8 @@ mod tests {
             }],
         };
         let mut rng = SeededRng::new(1);
-        let result = run_scenario(
-            &[source],
-            &scenario,
-            &defs,
-            HashMap::new(),
-            HashMap::new(),
-            &mut rng,
-        )
-        .unwrap();
+        let result =
+            run_scenario(&[source], &scenario, &defs, &[], HashMap::new(), &mut rng).unwrap();
         assert_eq!(result.attempts_done, 10);
         assert_eq!(result.final_state["xp"].as_num().unwrap(), 100.0);
         assert_eq!(result.stopped_by.as_deref(), Some("level_reached:xp"));
@@ -393,6 +404,8 @@ mod tests {
         let scenario = ScenarioDef {
             id: "reset-run".to_string(),
             source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
             attempts: Some(4),
             hours: None,
             attempts_per_hour: None,
@@ -403,7 +416,7 @@ mod tests {
             &[chance_source(0.5)],
             &scenario,
             &defs,
-            HashMap::new(),
+            &[],
             HashMap::new(),
             &mut rng,
         )
@@ -417,6 +430,8 @@ mod tests {
         let scenario = ScenarioDef {
             id: "empty".to_string(),
             source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
             attempts: None,
             hours: None,
             attempts_per_hour: None,
@@ -428,7 +443,7 @@ mod tests {
                 &[chance_source(0.5)],
                 &scenario,
                 &[],
-                HashMap::new(),
+                &[],
                 HashMap::new(),
                 &mut rng,
             )
@@ -441,6 +456,8 @@ mod tests {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
             source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
             attempts: None,
             hours: Some(2.5),
             attempts_per_hour: Some(100.0),
@@ -451,7 +468,7 @@ mod tests {
             &[chance_source(0.0)],
             &scenario,
             &[],
-            HashMap::new(),
+            &[],
             HashMap::new(),
             &mut rng,
         )
@@ -469,7 +486,7 @@ mod tests {
                 &[chance_source(0.0)],
                 &fractional,
                 &[],
-                HashMap::new(),
+                &[],
                 HashMap::new(),
                 &mut rng,
             )

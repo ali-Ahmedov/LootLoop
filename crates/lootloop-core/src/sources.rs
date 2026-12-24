@@ -103,9 +103,9 @@ pub struct SourceDef {
     pub min: Option<FormulaOrValue>,
     #[serde(default)]
     pub max: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, alias = "count")]
     pub dice_count: Option<FormulaOrValue>,
-    #[serde(default)]
+    #[serde(default, alias = "sides")]
     pub dice_sides: Option<FormulaOrValue>,
     #[serde(default)]
     pub dice_modifier: Option<FormulaOrValue>,

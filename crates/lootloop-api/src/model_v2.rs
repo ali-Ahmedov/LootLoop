@@ -79,7 +79,7 @@ mod tests {
             &project.sources,
             &scenario,
             &project.variables,
-            HashMap::new(),
+            &project.profiles,
             HashMap::new(),
             &mut rng,
         )
@@ -99,7 +99,7 @@ mod tests {
                 &project.sources,
                 &scenario,
                 &project.variables,
-                HashMap::new(),
+                &project.profiles,
                 HashMap::new(),
                 &mut rng,
             )
@@ -107,6 +107,26 @@ mod tests {
             assert!(result.attempts_done <= 20, "seed {seed}");
             assert_eq!(result.grants_total["gem"], 1.0);
         }
+    }
+
+    #[test]
+    fn d20_case_runs_from_file_with_profile() {
+        let project = parse_project_v2(D20_CASE).unwrap();
+        let scenario = project.scenarios[0].clone();
+        assert_eq!(scenario.profile_id.as_deref(), Some("novice"));
+        let mut rng = SeededRng::new(7);
+        let result = run_scenario(
+            &project.sources,
+            &scenario,
+            &project.variables,
+            &project.profiles,
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 100);
+        let wins = result.final_state["wins"].as_num().unwrap();
+        assert!((25.0..=65.0).contains(&wins), "wins {wins}");
     }
 
     #[test]
