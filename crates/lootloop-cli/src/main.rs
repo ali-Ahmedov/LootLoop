@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json>\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -35,6 +35,9 @@ enum Command {
         path: String,
     },
     Schema,
+    Migrate {
+        path: String,
+    },
     Sweep {
         path: String,
         scenario: Option<String>,
@@ -56,7 +59,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" | "sweep" => {}
+        "run" | "exact" | "validate" | "sweep" | "migrate" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -67,6 +70,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             return Err("validate takes only a project file".to_string());
         }
         return Ok(Command::Validate { path: path.clone() });
+    }
+    if first == "migrate" {
+        if args.len() != 2 {
+            return Err("migrate takes only a project file".to_string());
+        }
+        return Ok(Command::Migrate { path: path.clone() });
     }
     let mut scenario = None;
     let mut seed = DEFAULT_SEED;
@@ -332,6 +341,19 @@ fn sweep_command(
     .to_string())
 }
 
+fn migrate_command(path: &str) -> Result<String, (u8, String)> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| (EXIT_IO, format!("cannot read {path}: {e}")))?;
+    let project =
+        lootloop_api::migrate_v1_json(&text).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    let value = serde_json::json!({
+        "schema_version": 2,
+        "project": serde_json::to_value(&project)
+            .map_err(|e| (EXIT_RUNTIME, e.to_string()))?,
+    });
+    serde_json::to_string_pretty(&value).map_err(|e| (EXIT_RUNTIME, e.to_string()))
+}
+
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     lootloop_api::validate_sources(&project.sources)
@@ -402,6 +424,7 @@ fn main() -> ExitCode {
             item,
         } => exact_command(path, scenario, item),
         Command::Validate { path } => validate_command(path),
+        Command::Migrate { path } => migrate_command(path),
         Command::Sweep {
             path,
             scenario,
@@ -530,6 +553,26 @@ mod tests {
                 "luck".to_string(),
                 "--values".to_string(),
                 "1,x".to_string(),
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_migrate_command() {
+        let args = vec!["migrate".to_string(), "old.json".to_string()];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Migrate {
+                path: "old.json".to_string()
+            }
+        );
+        assert!(
+            parse_args(&[
+                "migrate".to_string(),
+                "old.json".to_string(),
+                "--seed".to_string(),
+                "1".to_string(),
             ])
             .is_err()
         );
