@@ -4,7 +4,7 @@ use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
     ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
     evaluate_assertions, exact_summary, migrate_v1_project_with_report, parse_project_v2,
-    project_from_value, run_simulation, scenario_report, scenario_report_multi,
+    project_from_value, run_simulation, scenario_report_cancellable, scenario_report_multi,
     validate_project_v2,
 };
 use lootloop_core::CoreError;
@@ -21,6 +21,11 @@ fn store_error(error: StoreError) -> ApiError {
 
 fn core_error_to_api(error: CoreError) -> ApiError {
     ApiError::from(error)
+}
+
+fn cancel_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
+    FLAG.get_or_init(|| std::sync::atomic::AtomicBool::new(false))
 }
 
 fn db_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, ApiError> {
@@ -171,16 +176,23 @@ async fn run_v2_scenario_command(
                 .first()
                 .ok_or_else(|| ApiError::validation("project has no scenarios"))?,
         };
+        cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         let report = if runs > 1 {
             scenario_report_multi(&project, scenario, seed, runs)
         } else {
-            scenario_report(&project, scenario, seed)
+            scenario_report_cancellable(&project, scenario, seed, cancel_flag())
         }
         .map_err(core_error_to_api)?;
         Ok(ApiEnvelope::new(report))
     })
     .await
     .map_err(|e| ApiError::internal(format!("v2 scenario task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn cancel_v2_run_command() -> Result<ApiEnvelope<bool>, ApiError> {
+    cancel_flag().store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(ApiEnvelope::new(true))
 }
 
 #[tauri::command]
@@ -218,7 +230,8 @@ pub fn run() {
             delete_project_command,
             validate_v2_project_command,
             run_v2_scenario_command,
-            migrate_v1_command
+            migrate_v1_command,
+            cancel_v2_run_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

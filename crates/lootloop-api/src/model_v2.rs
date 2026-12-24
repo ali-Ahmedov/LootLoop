@@ -79,19 +79,49 @@ pub fn scenario_report(
     scenario: &ScenarioDef,
     seed: u64,
 ) -> Result<serde_json::Value> {
+    scenario_report_inner(project, scenario, seed, None)
+}
+
+pub fn scenario_report_cancellable(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    seed: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<serde_json::Value> {
+    scenario_report_inner(project, scenario, seed, Some(cancel))
+}
+
+fn scenario_report_inner(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    seed: u64,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<serde_json::Value> {
     let curves = curves_map(&project.curves)?;
     let inputs = merged_inputs(scenario, &project.profiles)?;
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
     let exact = exact_section(project, scenario, &ctx)?;
     let mut rng = SeededRng::new(seed);
-    let result = run_scenario(
-        &project.sources,
-        scenario,
-        &project.variables,
-        &project.profiles,
-        curves,
-        &mut rng,
-    )?;
+    let run_result = match cancel {
+        Some(flag) => lootloop_core::run_scenario_cancellable(
+            &project.sources,
+            scenario,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            &mut rng,
+            flag,
+        ),
+        None => run_scenario(
+            &project.sources,
+            scenario,
+            &project.variables,
+            &project.profiles,
+            curves,
+            &mut rng,
+        ),
+    }?;
+    let result = run_result;
     let final_state: serde_json::Map<String, serde_json::Value> = result
         .final_state
         .iter()
@@ -761,6 +791,14 @@ mod tests {
         assert_eq!(report["results"].as_array().unwrap().len(), 3);
         assert!(report["exact"]["unsupported"].is_string());
         assert!(scenario_report_multi(&project, &project.scenarios[0], 10, 0).is_err());
+    }
+
+    #[test]
+    fn scenario_report_cancellable_honours_preset_flag() {
+        let project = parse_project_v2(XP_CASE).unwrap();
+        let flag = std::sync::atomic::AtomicBool::new(true);
+        let result = scenario_report_cancellable(&project, &project.scenarios[0], 42, &flag);
+        assert!(matches!(result, Err(CoreError::Cancelled)));
     }
 
     #[test]

@@ -30,6 +30,7 @@ import {
 import {
   V2_PRESET_DESCRIPTIONS,
   V2_PRESET_FILES,
+  cancelV2Run,
   runV2Scenario,
   validateV2Project,
   type V2RunReport,
@@ -1160,6 +1161,13 @@ function App() {
           </button>{" "}
           <button type="button" disabled={v2Busy} onClick={runScenario}>
             Run scenario
+          </button>{" "}
+          <button
+            type="button"
+            disabled={!v2Busy}
+            onClick={() => void cancelV2Run().catch(() => undefined)}
+          >
+            Cancel run
           </button>
         </div>
         {v2Report !== null && "attempts_done" in v2Report && (

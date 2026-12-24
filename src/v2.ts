@@ -83,6 +83,11 @@ export interface V2MultiReport {
 
 export type V2RunReport = V2ScenarioReport | V2MultiReport;
 
+export async function cancelV2Run(): Promise<boolean> {
+  const raw = await invoke<unknown>("cancel_v2_run_command");
+  return unwrapEnvelope<boolean>(raw);
+}
+
 export async function validateV2Project(projectJson: string): Promise<unknown> {
   const raw = await invoke<unknown>("validate_v2_project_command", {
     projectJson,
