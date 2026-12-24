@@ -112,7 +112,10 @@ fn enumerate_totals(spec: &DiceSpec, combinations: u64, mut visit: impl FnMut(i6
             remainder /= u64::from(spec.sides);
         }
         let kept = kept_faces(spec, &faces);
-        visit(kept.iter().sum::<i64>() + spec.modifier);
+        visit(
+            kept.iter()
+                .fold(spec.modifier, |acc, face| acc.saturating_add(*face)),
+        );
     }
 }
 
@@ -150,7 +153,9 @@ pub fn roll_dice(spec: &DiceSpec, rng: &mut SeededRng) -> Result<DiceRoll> {
         faces.push(face.min(i64::from(spec.sides)));
     }
     let kept = kept_faces(spec, &faces);
-    let total: i64 = kept.iter().sum::<i64>() + spec.modifier;
+    let total: i64 = kept
+        .iter()
+        .fold(spec.modifier, |acc, face| acc.saturating_add(*face));
     let success = spec.target.map(|t| total >= t);
     let critical_success = spec.target.is_some()
         && !kept.is_empty()

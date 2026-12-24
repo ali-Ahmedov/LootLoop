@@ -40,10 +40,56 @@ pub struct ScenarioDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunResult {
     pub attempts_done: u64,
-    pub grants_total: HashMap<String, f64>,
-    pub final_state: HashMap<String, Value>,
+    pub grants_total: std::collections::BTreeMap<String, f64>,
+    pub final_state: std::collections::BTreeMap<String, Value>,
     pub stopped_by: Option<String>,
     pub samples: Vec<f64>,
+}
+
+fn validate_effect_targets(
+    defs: &[VariableDef],
+    sources: &[crate::sources::SourceDef],
+    scenario_id: &str,
+) -> Result<()> {
+    fn check(
+        effect: &crate::sources::Effect,
+        defs: &[VariableDef],
+        scenario_id: &str,
+    ) -> Result<()> {
+        let variable = match effect {
+            crate::sources::Effect::Add { variable, .. }
+            | crate::sources::Effect::Subtract { variable, .. }
+            | crate::sources::Effect::Multiply { variable, .. }
+            | crate::sources::Effect::Set { variable, .. } => variable,
+            _ => return Ok(()),
+        };
+        match defs.iter().find(|d| &d.id == variable) {
+            Some(def) if def.role == VarRole::State => Ok(()),
+            _ => Err(validation(
+                scenario_id,
+                format!("effect target {variable} is not a state variable"),
+            )),
+        }
+    }
+    for source in sources {
+        for outcome in &source.outcomes {
+            for effect in &outcome.effects {
+                check(effect, defs, scenario_id)?;
+            }
+        }
+    }
+    for def in defs {
+        for update in &def.updates {
+            if matches!(update.effect, crate::sources::Effect::TriggerSource { .. }) {
+                return Err(validation(
+                    scenario_id,
+                    format!("state update on {} must not trigger a source", def.id),
+                ));
+            }
+            check(&update.effect, defs, scenario_id)?;
+        }
+    }
+    Ok(())
 }
 
 fn validation(scenario_id: &str, message: String) -> CoreError {
@@ -78,6 +124,9 @@ pub fn run_scenario(
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
+    crate::sources::validate_sources(sources)
+        .map_err(|e| validation(&scenario.id, e.to_string()))?;
+    validate_effect_targets(defs, sources, &scenario.id)?;
 
     let mut duration: Option<u64> = scenario.attempts;
     if let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour) {
@@ -218,7 +267,10 @@ pub fn run_scenario(
         }
 
         if let Some(tracked) = &scenario.track_variable {
-            let sample = state.get(tracked).and_then(|v| v.as_num()).ok_or_else(|| {
+            let value = ctx
+                .eval_dynamic(tracked, &state, &empty_roll)
+                .map_err(|e| validation(&scenario.id, e.to_string()))?;
+            let sample = value.as_num().ok_or_else(|| {
                 validation(
                     &scenario.id,
                     format!("tracked variable {tracked} has no numeric value"),
@@ -229,26 +281,28 @@ pub fn run_scenario(
 
         let mut stop: Option<String> = None;
         for condition in &scenario.stop_conditions {
-            match condition {
-                StopCondition::Attempts { count } if attempts_done >= *count => {
-                    stop = Some("attempts".to_string());
+            let hit = match condition {
+                StopCondition::Attempts { count } => attempts_done >= *count,
+                StopCondition::LevelReached { variable, value } => {
+                    let current = ctx
+                        .eval_dynamic(variable, &state, &empty_roll)
+                        .map_err(|e| validation(&scenario.id, e.to_string()))?;
+                    current.as_num().is_some_and(|c| c >= *value)
                 }
-                StopCondition::LevelReached { variable, value }
-                    if state
-                        .get(variable)
-                        .and_then(|v| v.as_num())
-                        .is_some_and(|current| current >= *value) =>
-                {
-                    stop = Some(format!("level_reached:{variable}"));
+                StopCondition::ItemObtained { item, quantity } => {
+                    grants_total.get(item).copied().unwrap_or(0.0) >= *quantity
                 }
-                StopCondition::ItemObtained { item, quantity }
-                    if grants_total.get(item).copied().unwrap_or(0.0) >= *quantity =>
-                {
-                    stop = Some(format!("item_obtained:{item}"));
-                }
-                _ => {}
-            }
-            if stop.is_some() {
+            };
+            if hit {
+                stop = Some(match condition {
+                    StopCondition::Attempts { .. } => "attempts".to_string(),
+                    StopCondition::LevelReached { variable, .. } => {
+                        format!("level_reached:{variable}")
+                    }
+                    StopCondition::ItemObtained { item, .. } => {
+                        format!("item_obtained:{item}")
+                    }
+                });
                 break;
             }
         }
@@ -266,8 +320,8 @@ pub fn run_scenario(
 
     Ok(RunResult {
         attempts_done,
-        grants_total,
-        final_state: state,
+        grants_total: grants_total.into_iter().collect(),
+        final_state: state.into_iter().collect(),
         stopped_by,
         samples,
     })
@@ -310,7 +364,7 @@ pub struct SweepRow {
     pub mean_sample: Option<f64>,
     pub p50_sample: Option<f64>,
     pub p90_sample: Option<f64>,
-    pub final_state: HashMap<String, Value>,
+    pub final_state: std::collections::BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -828,6 +882,48 @@ mod tests {
         .unwrap();
         assert_eq!(result.attempts_done, 3);
         assert_eq!(result.final_state["counter"].as_num().unwrap(), 3.0);
+    }
+
+    #[test]
+    fn level_reached_resolves_derived_variables() {
+        let mut xp = VariableDef::state("xp", VarKind::Number, Value::Num(0.0));
+        xp.updates = vec![StateUpdate {
+            on: UpdateTrigger::Attempt,
+            effect: Effect::Add {
+                variable: "xp".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            },
+        }];
+        let defs = vec![
+            xp,
+            VariableDef::derived("xp_double", VarKind::Number, "xp * 2"),
+        ];
+        let scenario = ScenarioDef {
+            id: "derived-level".to_string(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("xp_double".to_string()),
+            attempts: Some(100),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![StopCondition::LevelReached {
+                variable: "xp_double".to_string(),
+                value: 100.0,
+            }],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.0)],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 5);
+        assert_eq!(result.samples, vec![20.0, 40.0, 60.0, 80.0, 100.0]);
     }
 
     #[test]

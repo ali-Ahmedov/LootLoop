@@ -390,7 +390,15 @@ pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
         }
         validate_source_fields(source)?;
     }
-    fn visit(id: &str, by_id: &HashMap<&str, &SourceDef>, stack: &mut Vec<String>) -> Result<()> {
+    fn visit(
+        id: &str,
+        by_id: &HashMap<&str, &SourceDef>,
+        stack: &mut Vec<String>,
+        done: &mut std::collections::HashSet<String>,
+    ) -> Result<()> {
+        if done.contains(id) {
+            return Ok(());
+        }
         if stack.iter().any(|s| s == id) {
             return Err(validation(id, format!("trigger cycle involving {id}")));
         }
@@ -401,17 +409,19 @@ pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
         for outcome in &source.outcomes {
             for effect in &outcome.effects {
                 if let Effect::TriggerSource { source: target } = effect {
-                    visit(target, by_id, stack)?;
+                    visit(target, by_id, stack, done)?;
                 }
             }
         }
         stack.pop();
+        done.insert(id.to_string());
         Ok(())
     }
     let by_id: HashMap<&str, &SourceDef> = sources.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut stack = Vec::new();
+    let mut done = std::collections::HashSet::new();
     for source in sources {
-        visit(&source.id, &by_id, &mut stack)?;
+        visit(&source.id, &by_id, &mut stack, &mut done)?;
     }
     Ok(())
 }
@@ -931,10 +941,10 @@ fn build_reward_table(
                             entry_id,
                             "draws",
                         )?;
-                        if n < 0 {
+                        if n < 0 || n > u32::MAX as i64 {
                             return Err(validation(
                                 entry_id,
-                                "draws must be non-negative".to_string(),
+                                "draws must be between 0 and u32::MAX".to_string(),
                             ));
                         }
                         QuantityRange {
@@ -1148,12 +1158,28 @@ fn attempt_inner(
                     Value::Choice(first.outcome_id.clone()),
                 );
             }
+            let selected_set: std::collections::HashSet<&str> =
+                grants.iter().map(|g| g.outcome_id.as_str()).collect();
+            let mut fired_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for outcome in &source.outcomes {
+                if !selected_set.contains(outcome.id.as_str()) {
+                    continue;
+                }
+                let fires = match &outcome.condition {
+                    None => true,
+                    Some(condition) => eval_bool(ctx, state, &roll, entry_id, condition)?,
+                };
+                if fires {
+                    fired_ids.insert(outcome.id.clone());
+                }
+            }
             let pairs: Vec<(String, f64)> = grants
                 .iter()
+                .filter(|g| fired_ids.contains(&g.outcome_id))
                 .map(|g| (g.item_id.clone(), f64::from(g.quantity)))
                 .collect();
             let ids: Vec<String> = grants.iter().map(|g| g.outcome_id.clone()).collect();
-            (table_success, None, pairs, ids)
+            (!pairs.is_empty(), None, pairs, ids)
         }
     };
 
@@ -2021,6 +2047,29 @@ mod tests {
             exact_table_item_probability(&[table], "t", "ammo", &defs, &ctx),
             Err(CoreError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn table_outcome_condition_gates_implicit_grant() {
+        let sources = vec![SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                condition: Some("false".to_string()),
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::literal(1.0)),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        }];
+        let ctx = ctx_with(vec![]);
+        let mut state = HashMap::new();
+        let mut rng = SeededRng::new(1);
+        let outcome = attempt_source(&sources, "t", &ctx, &mut state, &mut rng).unwrap();
+        assert!(outcome.grants.is_empty());
+        assert!(!outcome.success);
     }
 
     #[test]
