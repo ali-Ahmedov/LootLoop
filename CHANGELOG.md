@@ -5,6 +5,37 @@ Format follows Keep a Changelog; versioning is SemVer (tags from v0.1.0).
 
 ## [Unreleased]
 
+### Added
+
+- Universal RNG model engine (v2): safe formula engine with curves,
+  variables (input/derived/state), chance/range/dice/table sources,
+  nested triggers, state updates and resets, scenarios with profiles
+  and stop conditions, exact probabilities/expected values with
+  explicit unsupported reporting (Goals 1–4).
+- Balance analysis for v2: tracked samples, percentiles, sweeps,
+  statistic assertions, multi-seed repeated runs, exact+simulation
+  scenario reports (Goal 5).
+- `lootloop-cli`: run/report/exact/sweep/validate/migrate/schema and
+  `--version` commands over v2 project files, with documented exit
+  codes and a published JSON schema (Goal 6).
+- Genre presets (RPG grind, gacha pity, looter shooter) using only
+  the public v2 model (Goal 7).
+- Desktop V2 scenarios panel: bundled preset loader with
+  plain-language descriptions, validate, scenario selector, seeded
+  and multi-run execution, plain-language results summary (Goal 8
+  groundwork). Tauri commands for v2 validate/run/migrate.
+- v1-to-v2 project migration in the API and CLI (id sanitization,
+  draws-range preservation, runnable default scenarios).
+
+### Fixed
+
+- Formula `clamp` inverted-bounds panic, step-curve knot values,
+  skipped-attempt `on: attempt` updates, scenario duration minimum,
+  exact-query state-default leaks and unchecked range bounds,
+  range-roll overflow at extreme bounds, variable min/max/options
+  enforcement, CLI validation exit codes, Tauri runs bounds, and
+  frontend seed validation (independent review fixes).
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

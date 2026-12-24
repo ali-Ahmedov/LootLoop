@@ -12,6 +12,19 @@ const EXIT_IO: u8 = 3;
 const EXIT_VALIDATION: u8 = 4;
 const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
+
+fn exit_for_core(error: &lootloop_core::CoreError) -> u8 {
+    match error {
+        lootloop_core::CoreError::Validation(_) => EXIT_VALIDATION,
+        lootloop_core::CoreError::Unsupported(_) => EXIT_UNSUPPORTED,
+        lootloop_core::CoreError::Internal(_) => EXIT_RUNTIME,
+    }
+}
+
+fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
+    let code = exit_for_core(&error);
+    (code, error.to_string())
+}
 const DEFAULT_SEED: u64 = 42;
 
 const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
@@ -316,7 +329,7 @@ fn run_command(
             seed,
             runs,
         )
-        .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+        .map_err(map_core)?;
         let mut totals: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
         for result in &results {
             for (item, qty) in &result.grants_total {
@@ -362,7 +375,7 @@ fn run_command(
         curves,
         &mut rng,
     )
-    .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    .map_err(map_core)?;
     let samples_json = if result.samples.is_empty() {
         serde_json::Value::Null
     } else {
@@ -433,7 +446,7 @@ fn exact_command(
         }
         .map_err(|e| match e {
             lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
-            other => (EXIT_RUNTIME, other.to_string()),
+            other => (exit_for_core(&other), other.to_string()),
         })?;
         let mut out = serde_json::json!({
             "ok": true,
@@ -458,7 +471,7 @@ fn exact_command(
         )
         .map_err(|e| match e {
             lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
-            other => (EXIT_RUNTIME, other.to_string()),
+            other => (exit_for_core(&other), other.to_string()),
         })?;
         return Ok(serde_json::json!({
             "ok": true,
@@ -478,7 +491,7 @@ fn exact_command(
         )
         .map_err(|e| match e {
             lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
-            other => (EXIT_RUNTIME, other.to_string()),
+            other => (exit_for_core(&other), other.to_string()),
         })?;
         return Ok(serde_json::json!({
             "ok": true,
@@ -497,7 +510,7 @@ fn exact_command(
     )
     .map_err(|e| match e {
         lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
-        other => (EXIT_RUNTIME, other.to_string()),
+        other => (exit_for_core(&other), other.to_string()),
     })?;
     Ok(serde_json::json!({
         "ok": true,
@@ -533,7 +546,7 @@ fn sweep_command(
         curves,
         &spec,
     )
-    .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    .map_err(map_core)?;
     let row_json: Vec<serde_json::Value> = rows
         .iter()
         .map(|row| {
@@ -574,7 +587,7 @@ fn report_command(
     } else {
         lootloop_api::scenario_report(&project, &scenario, seed)
     }
-    .map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
+    .map_err(map_core)?;
     let json = serde_json::to_string(&report).map_err(|e| (EXIT_RUNTIME, e.to_string()))?;
     emit(out, json)
 }

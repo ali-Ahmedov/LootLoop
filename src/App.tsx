@@ -1031,7 +1031,16 @@ function App() {
     const runScenario = async () => {
       setV2Busy(true);
       try {
-        const seed = Number(v2Seed);
+        const seedText = v2Seed.trim();
+        if (!/^\d+$/.test(seedText) || Number(seedText) > 4294967295) {
+          setNotice({
+            kind: "error",
+            text: "Seed must be an integer between 0 and 4294967295",
+          });
+          setV2Busy(false);
+          return;
+        }
+        const seed = Number(seedText);
         const parsedRuns = Number(v2Runs);
         if (
           !Number.isFinite(parsedRuns) ||
@@ -1049,7 +1058,7 @@ function App() {
         const report = await runV2Scenario(
           v2Json,
           v2ScenarioId,
-          Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 42,
+          seed,
           runs,
         );
         setV2Report(report);

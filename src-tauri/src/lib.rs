@@ -158,6 +158,11 @@ async fn run_v2_scenario_command(
     runs: u64,
 ) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
     tauri::async_runtime::spawn_blocking(move || {
+        if runs == 0 || runs > 100_000 {
+            return Err(ApiError::validation(
+                "runs must be between 1 and 100000".to_string(),
+            ));
+        }
         let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
         let scenario = match &scenario_id {
             Some(id) => project

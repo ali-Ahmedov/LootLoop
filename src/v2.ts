@@ -20,6 +20,22 @@ export interface ApiEnvelope<T> {
   data: T;
 }
 
+function unwrapEnvelope<T>(raw: unknown): T {
+  if (raw === null || typeof raw !== "object") {
+    throw new Error("invalid envelope: not an object");
+  }
+  const envelope = raw as { schema_version?: unknown; data?: unknown };
+  if (envelope.schema_version !== 1) {
+    throw new Error(
+      `unsupported envelope schema_version: ${String(envelope.schema_version)}`,
+    );
+  }
+  if (!("data" in envelope)) {
+    throw new Error("invalid envelope: missing data");
+  }
+  return envelope.data as T;
+}
+
 export interface V2Samples {
   count: number;
   mean: number | null;
@@ -67,21 +83,17 @@ export interface V2MultiReport {
 export type V2RunReport = V2ScenarioReport | V2MultiReport;
 
 export async function validateV2Project(projectJson: string): Promise<unknown> {
-  const envelope = await invoke<ApiEnvelope<unknown>>(
-    "validate_v2_project_command",
-    { projectJson },
-  );
-  return envelope.data;
+  const raw = await invoke<unknown>("validate_v2_project_command", {
+    projectJson,
+  });
+  return unwrapEnvelope<unknown>(raw);
 }
 
 export async function migrateV1Project(
   project: unknown,
 ): Promise<Record<string, unknown>> {
-  const envelope = await invoke<ApiEnvelope<Record<string, unknown>>>(
-    "migrate_v1_command",
-    { project },
-  );
-  return envelope.data;
+  const raw = await invoke<unknown>("migrate_v1_command", { project });
+  return unwrapEnvelope<Record<string, unknown>>(raw);
 }
 
 export async function runV2Scenario(
@@ -90,9 +102,11 @@ export async function runV2Scenario(
   seed: number,
   runs = 1,
 ): Promise<V2RunReport> {
-  const envelope = await invoke<ApiEnvelope<V2RunReport>>(
-    "run_v2_scenario_command",
-    { projectJson, scenarioId, seed, runs },
-  );
-  return envelope.data;
+  const raw = await invoke<unknown>("run_v2_scenario_command", {
+    projectJson,
+    scenarioId,
+    seed,
+    runs,
+  });
+  return unwrapEnvelope<V2RunReport>(raw);
 }
