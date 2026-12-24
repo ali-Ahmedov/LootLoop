@@ -403,14 +403,14 @@ fn attempt_inner(
     })
 }
 
-struct AttemptRun<'a> {
-    sources: &'a [SourceDef],
-    ctx: &'a EvalContext,
-    rng: &'a mut SeededRng,
-    depth: usize,
+pub(crate) struct AttemptRun<'a> {
+    pub(crate) sources: &'a [SourceDef],
+    pub(crate) ctx: &'a EvalContext,
+    pub(crate) rng: &'a mut SeededRng,
+    pub(crate) depth: usize,
 }
 
-fn apply_effect(
+pub(crate) fn apply_effect(
     effect: &Effect,
     source_id: &str,
     run: &mut AttemptRun,

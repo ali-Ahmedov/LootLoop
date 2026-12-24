@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 pub const MAX_FORMULA_CHARS: usize = 500;
 pub const MAX_FORMULA_DEPTH: usize = 32;
 pub const MAX_FORMULA_NODES: usize = 200;
@@ -10,6 +12,33 @@ pub enum Value {
     Num(f64),
     Bool(bool),
     Choice(String),
+}
+
+impl Serialize for Value {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Value::Num(v) => serializer.serialize_f64(*v),
+            Value::Bool(b) => serializer.serialize_bool(*b),
+            Value::Choice(s) => serializer.serialize_str(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Value {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum ValueRepr {
+            Num(f64),
+            Bool(bool),
+            Choice(String),
+        }
+        Ok(match ValueRepr::deserialize(deserializer)? {
+            ValueRepr::Num(v) => Value::Num(v),
+            ValueRepr::Bool(b) => Value::Bool(b),
+            ValueRepr::Choice(s) => Value::Choice(s),
+        })
+    }
 }
 
 impl Value {

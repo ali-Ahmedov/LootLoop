@@ -4,17 +4,21 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::formula::{Curve, FormulaError, FormulaResult, Value, eval_formula};
+use crate::sources::Effect;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VarRole {
     Input,
     Derived,
     State,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VarKind {
     Number,
+    #[serde(rename = "boolean")]
     Bool,
     Choice,
 }
@@ -38,14 +42,37 @@ impl VarKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateTrigger {
+    Attempt,
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StateUpdate {
+    pub on: UpdateTrigger,
+    pub effect: Effect,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VariableDef {
     pub id: String,
     pub role: VarRole,
     pub kind: VarKind,
+    #[serde(default)]
     pub default: Option<Value>,
+    #[serde(default)]
     pub formula: Option<String>,
+    #[serde(default)]
     pub options: Vec<String>,
+    #[serde(default)]
+    pub updates: Vec<StateUpdate>,
+    #[serde(default)]
+    pub reset_when: Option<String>,
+    #[serde(default)]
+    pub reset_run_start: bool,
 }
 
 impl VariableDef {
@@ -57,6 +84,9 @@ impl VariableDef {
             default: Some(default),
             formula: None,
             options: Vec::new(),
+            updates: Vec::new(),
+            reset_when: None,
+            reset_run_start: false,
         }
     }
 
@@ -68,6 +98,9 @@ impl VariableDef {
             default: None,
             formula: Some(formula.to_string()),
             options: Vec::new(),
+            updates: Vec::new(),
+            reset_when: None,
+            reset_run_start: false,
         }
     }
 
@@ -79,6 +112,9 @@ impl VariableDef {
             default: Some(initial),
             formula: None,
             options: Vec::new(),
+            updates: Vec::new(),
+            reset_when: None,
+            reset_run_start: false,
         }
     }
 }

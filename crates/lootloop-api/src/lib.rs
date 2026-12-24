@@ -12,9 +12,10 @@ pub use error::{ApiError, ApiErrorCode};
 pub use lootloop_core::{
     Assertion, AssertionComparison, AssertionResult, AssertionTarget, AttemptOutcome,
     ComparisonResult, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError, FormulaOrValue,
-    KeepMode, OutcomeDef, SourceDef, SourceKind, VarKind, VarRole, VariableDef, attempt_source,
+    KeepMode, OutcomeDef, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate,
+    StopCondition, UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source,
     exact_success_probability, roll_chance, roll_decimal_range, roll_dice, roll_integer_range,
-    validate_sources,
+    run_scenario, validate_sources,
 };
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,

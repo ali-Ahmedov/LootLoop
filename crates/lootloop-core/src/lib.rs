@@ -8,6 +8,7 @@ pub mod mechanic;
 pub mod model;
 pub mod ranges;
 pub mod rng;
+pub mod scenarios;
 pub mod selection;
 pub mod simulation;
 pub mod sources;
@@ -38,6 +39,7 @@ pub use formula::{
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 pub use rng::SeededRng;
+pub use scenarios::{RunResult, ScenarioDef, StopCondition, run_scenario};
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
@@ -46,4 +48,5 @@ pub use sources::{
     AttemptOutcome, Effect, OutcomeDef, SourceDef, SourceKind, attempt_source, validate_sources,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
-pub use variables::{EvalContext, FormulaOrValue, VarKind, VarRole, VariableDef};
+pub use variables::StateUpdate;
+pub use variables::{EvalContext, FormulaOrValue, UpdateTrigger, VarKind, VarRole, VariableDef};

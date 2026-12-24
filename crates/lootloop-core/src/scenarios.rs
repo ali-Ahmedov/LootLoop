@@ -1,0 +1,404 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::formula::Value;
+use crate::rng::SeededRng;
+use crate::sources::{AttemptRun, SourceDef, apply_effect, attempt_source};
+use crate::variables::{EvalContext, UpdateTrigger, VarRole, VariableDef};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StopCondition {
+    Attempts { count: u64 },
+    LevelReached { variable: String, value: f64 },
+    ItemObtained { item: String, quantity: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScenarioDef {
+    pub id: String,
+    pub entry_source: String,
+    #[serde(default)]
+    pub attempts: Option<u64>,
+    #[serde(default)]
+    pub stop_conditions: Vec<StopCondition>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunResult {
+    pub attempts_done: u64,
+    pub grants_total: HashMap<String, f64>,
+    pub final_state: HashMap<String, Value>,
+    pub stopped_by: Option<String>,
+}
+
+fn validation(scenario_id: &str, message: String) -> CoreError {
+    CoreError::Validation(format!("scenario {scenario_id}: {message}"))
+}
+
+pub fn run_scenario(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    inputs: HashMap<String, Value>,
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+) -> Result<RunResult> {
+    let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
+    ctx.validate()
+        .map_err(|e| validation(&scenario.id, e.to_string()))?;
+
+    let mut duration: Option<u64> = scenario.attempts;
+    for stop in &scenario.stop_conditions {
+        if let StopCondition::Attempts { count } = stop {
+            duration = Some(match duration {
+                Some(d) => d.min(*count),
+                None => *count,
+            });
+        }
+    }
+    if duration.is_none() && scenario.stop_conditions.is_empty() {
+        return Err(validation(
+            &scenario.id,
+            "scenario has neither a duration nor stop conditions".to_string(),
+        ));
+    }
+
+    let mut state: HashMap<String, Value> = HashMap::new();
+    for def in defs {
+        if def.role == VarRole::State {
+            let initial = def.default.clone().ok_or_else(|| {
+                validation(
+                    &scenario.id,
+                    format!("state variable {} has no default", def.id),
+                )
+            })?;
+            state.insert(def.id.clone(), initial);
+        }
+    }
+    for def in defs {
+        if def.role == VarRole::State
+            && def.reset_run_start
+            && let Some(default) = &def.default
+        {
+            state.insert(def.id.clone(), default.clone());
+        }
+    }
+
+    let empty_roll: HashMap<String, Value> = HashMap::new();
+    let mut grants_total: HashMap<String, f64> = HashMap::new();
+    let mut attempts_done: u64 = 0;
+    let stopped_by: Option<String>;
+
+    loop {
+        if let Some(d) = duration
+            && attempts_done >= d
+        {
+            stopped_by = Some("attempts".to_string());
+            break;
+        }
+        if attempts_done >= 10_000_000 {
+            return Err(validation(
+                &scenario.id,
+                "run exceeded 10,000,000 attempts without meeting a stop condition".to_string(),
+            ));
+        }
+
+        for def in defs {
+            if def.role == VarRole::State
+                && let Some(when) = &def.reset_when
+            {
+                let flag = ctx
+                    .eval_dynamic(when, &state, &empty_roll)
+                    .map_err(|e| validation(&scenario.id, e.to_string()))?;
+                match flag.as_bool() {
+                    Some(true) => {
+                        if let Some(default) = &def.default {
+                            state.insert(def.id.clone(), default.clone());
+                        }
+                    }
+                    Some(false) => {}
+                    None => {
+                        return Err(validation(
+                            &scenario.id,
+                            format!("reset_when for {} is not boolean", def.id),
+                        ));
+                    }
+                }
+            }
+        }
+
+        let outcome = attempt_source(sources, &scenario.entry_source, &ctx, &mut state, rng)
+            .map_err(|e| validation(&scenario.id, e.to_string()))?;
+        attempts_done += 1;
+        for (item, qty) in &outcome.grants {
+            *grants_total.entry(item.clone()).or_insert(0.0) += qty;
+        }
+
+        if !outcome.skipped {
+            let mut run = AttemptRun {
+                sources,
+                ctx: &ctx,
+                rng,
+                depth: 0,
+            };
+            let mut update_grants: Vec<(String, f64)> = Vec::new();
+            for def in defs {
+                if def.role != VarRole::State {
+                    continue;
+                }
+                for update in &def.updates {
+                    let fires = match update.on {
+                        UpdateTrigger::Attempt => true,
+                        UpdateTrigger::Success => outcome.success,
+                        UpdateTrigger::Failure => !outcome.success,
+                    };
+                    if fires {
+                        apply_effect(
+                            &update.effect,
+                            &scenario.id,
+                            &mut run,
+                            &mut state,
+                            &empty_roll,
+                            &mut update_grants,
+                        )
+                        .map_err(|e| validation(&scenario.id, e.to_string()))?;
+                    }
+                }
+            }
+            for (item, qty) in &update_grants {
+                *grants_total.entry(item.clone()).or_insert(0.0) += qty;
+            }
+        }
+
+        let mut stop: Option<String> = None;
+        for condition in &scenario.stop_conditions {
+            match condition {
+                StopCondition::Attempts { count } if attempts_done >= *count => {
+                    stop = Some("attempts".to_string());
+                }
+                StopCondition::LevelReached { variable, value }
+                    if state
+                        .get(variable)
+                        .and_then(|v| v.as_num())
+                        .is_some_and(|current| current >= *value) =>
+                {
+                    stop = Some(format!("level_reached:{variable}"));
+                }
+                StopCondition::ItemObtained { item, quantity }
+                    if grants_total.get(item).copied().unwrap_or(0.0) >= *quantity =>
+                {
+                    stop = Some(format!("item_obtained:{item}"));
+                }
+                _ => {}
+            }
+            if stop.is_some() {
+                break;
+            }
+        }
+        if let Some(reason) = stop {
+            stopped_by = Some(reason);
+            break;
+        }
+        if let Some(d) = duration
+            && attempts_done >= d
+        {
+            stopped_by = Some("attempts".to_string());
+            break;
+        }
+    }
+
+    Ok(RunResult {
+        attempts_done,
+        grants_total,
+        final_state: state,
+        stopped_by,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::{Effect, SourceKind};
+    use crate::variables::{FormulaOrValue, StateUpdate, VarKind};
+
+    fn chance_source(p: f64) -> SourceDef {
+        SourceDef {
+            id: "roll".to_string(),
+            kind: SourceKind::Chance,
+            condition: None,
+            probability: Some(FormulaOrValue::literal(p)),
+            min: None,
+            max: None,
+            dice_count: None,
+            dice_sides: None,
+            dice_modifier: None,
+            keep_mode: crate::dice::KeepMode::None,
+            keep_count: None,
+            target: None,
+            outcomes: vec![],
+        }
+    }
+
+    #[test]
+    fn pity_updates_guarantee_drop_by_attempt_20() {
+        let mut source = chance_source(0.0);
+        source.probability = Some(FormulaOrValue::formula("pity_chance"));
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "grant-gem".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            effects: vec![Effect::GrantItem {
+                item: "gem".to_string(),
+                quantity: FormulaOrValue::literal(1.0),
+            }],
+        }];
+        let mut counter =
+            VariableDef::state("counter_since_drop", VarKind::Number, Value::Num(0.0));
+        counter.updates = vec![
+            StateUpdate {
+                on: UpdateTrigger::Failure,
+                effect: Effect::Add {
+                    variable: "counter_since_drop".to_string(),
+                    value: FormulaOrValue::literal(1.0),
+                },
+            },
+            StateUpdate {
+                on: UpdateTrigger::Success,
+                effect: Effect::Set {
+                    variable: "counter_since_drop".to_string(),
+                    value: FormulaOrValue::literal(0.0),
+                },
+            },
+        ];
+        let defs = vec![
+            counter,
+            VariableDef::derived(
+                "pity_chance",
+                VarKind::Number,
+                "min(0.05 + 0.05 * counter_since_drop, 1)",
+            ),
+        ];
+        let scenario = ScenarioDef {
+            id: "pity-run".to_string(),
+            entry_source: "roll".to_string(),
+            attempts: None,
+            stop_conditions: vec![StopCondition::ItemObtained {
+                item: "gem".to_string(),
+                quantity: 1.0,
+            }],
+        };
+        for seed in [1u64, 2, 3, 99] {
+            let mut rng = SeededRng::new(seed);
+            let result = run_scenario(
+                &[source.clone()],
+                &scenario,
+                &defs,
+                HashMap::new(),
+                HashMap::new(),
+                &mut rng,
+            )
+            .unwrap();
+            assert!(
+                result.attempts_done <= 20,
+                "seed {seed}: {}",
+                result.attempts_done
+            );
+            assert_eq!(result.grants_total["gem"], 1.0);
+            assert_eq!(result.stopped_by.as_deref(), Some("item_obtained:gem"));
+        }
+    }
+
+    #[test]
+    fn level_reached_stop_halts_at_exact_attempt() {
+        let mut source = chance_source(1.0);
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "gain".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            effects: vec![Effect::Add {
+                variable: "xp".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
+        let scenario = ScenarioDef {
+            id: "level-run".to_string(),
+            entry_source: "roll".to_string(),
+            attempts: Some(1000),
+            stop_conditions: vec![StopCondition::LevelReached {
+                variable: "xp".to_string(),
+                value: 100.0,
+            }],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[source],
+            &scenario,
+            &defs,
+            HashMap::new(),
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 10);
+        assert_eq!(result.final_state["xp"].as_num().unwrap(), 100.0);
+        assert_eq!(result.stopped_by.as_deref(), Some("level_reached:xp"));
+    }
+
+    #[test]
+    fn reset_when_applies_at_attempt_start() {
+        let mut counter = VariableDef::state("counter", VarKind::Number, Value::Num(0.0));
+        counter.updates = vec![StateUpdate {
+            on: UpdateTrigger::Attempt,
+            effect: Effect::Add {
+                variable: "counter".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            },
+        }];
+        counter.reset_when = Some("counter >= 3".to_string());
+        let defs = vec![counter];
+        let scenario = ScenarioDef {
+            id: "reset-run".to_string(),
+            entry_source: "roll".to_string(),
+            attempts: Some(4),
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.5)],
+            &scenario,
+            &defs,
+            HashMap::new(),
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 4);
+        assert_eq!(result.final_state["counter"].as_num().unwrap(), 1.0);
+    }
+
+    #[test]
+    fn scenario_without_duration_or_stops_rejected() {
+        let scenario = ScenarioDef {
+            id: "empty".to_string(),
+            entry_source: "roll".to_string(),
+            attempts: None,
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        assert!(
+            run_scenario(
+                &[chance_source(0.5)],
+                &scenario,
+                &[],
+                HashMap::new(),
+                HashMap::new(),
+                &mut rng,
+            )
+            .is_err()
+        );
+    }
+}
