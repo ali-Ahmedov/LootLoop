@@ -326,6 +326,26 @@ fn exact_command(
         }
         return Ok(out.to_string());
     }
+    if expected {
+        let value = lootloop_api::exact_expected_roll_value(
+            &project.sources,
+            &scenario.source_id,
+            &project.variables,
+            &ctx,
+        )
+        .map_err(|e| match e {
+            lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
+            other => (EXIT_RUNTIME, other.to_string()),
+        })?;
+        return Ok(serde_json::json!({
+            "ok": true,
+            "command": "exact",
+            "scenario": scenario.id,
+            "source": scenario.source_id,
+            "exact_expected_roll_value": value,
+        })
+        .to_string());
+    }
     let probability = exact_source_success_probability(
         &project.sources,
         &scenario.source_id,

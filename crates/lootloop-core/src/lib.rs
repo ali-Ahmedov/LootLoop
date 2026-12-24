@@ -31,7 +31,9 @@ pub use comparison::{
     AssertionComparison, ComparisonResult, ItemComparison, OutcomeComparison, compare_assertions,
     compare_tables,
 };
-pub use dice::{DiceRoll, DiceSpec, KeepMode, exact_success_probability, roll_dice};
+pub use dice::{
+    DiceRoll, DiceSpec, KeepMode, exact_expected_total, exact_success_probability, roll_dice,
+};
 pub use error::{CoreError, Result};
 pub use exact::{
     expected_item_quantity, expected_item_quantity_in_attempts, expected_outcome_quantity,
@@ -59,8 +61,8 @@ pub use simulation::{
 };
 pub use sources::{
     AttemptOutcome, Effect, GrantQuantity, KeepDef, OutcomeDef, SourceDef, SourceKind,
-    attempt_source, exact_source_success_probability, exact_table_expected_quantity,
-    exact_table_item_probability, validate_sources,
+    attempt_source, exact_expected_roll_value, exact_source_success_probability,
+    exact_table_expected_quantity, exact_table_item_probability, validate_sources,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;

@@ -90,13 +90,8 @@ fn kept_faces(spec: &DiceSpec, faces: &[i64]) -> Vec<i64> {
     kept
 }
 
-pub fn exact_success_probability(spec: &DiceSpec) -> Result<f64> {
+fn exact_combinations(spec: &DiceSpec) -> Result<u64> {
     spec.validate()?;
-    let Some(target) = spec.target else {
-        return Err(CoreError::Validation(
-            "exact dice probability requires a target".to_string(),
-        ));
-    };
     let combinations = (spec.sides as u64).checked_pow(spec.count).ok_or_else(|| {
         CoreError::Unsupported("dice combinations overflow enumeration".to_string())
     })?;
@@ -105,7 +100,10 @@ pub fn exact_success_probability(spec: &DiceSpec) -> Result<f64> {
             "dice combinations {combinations} exceed exact cap {MAX_EXACT_COMBINATIONS}"
         )));
     }
-    let mut successes = 0u64;
+    Ok(combinations)
+}
+
+fn enumerate_totals(spec: &DiceSpec, combinations: u64, mut visit: impl FnMut(i64)) {
     for index in 0..combinations {
         let mut remainder = index;
         let mut faces = Vec::with_capacity(spec.count as usize);
@@ -114,12 +112,33 @@ pub fn exact_success_probability(spec: &DiceSpec) -> Result<f64> {
             remainder /= u64::from(spec.sides);
         }
         let kept = kept_faces(spec, &faces);
-        let total: i64 = kept.iter().sum::<i64>() + spec.modifier;
+        visit(kept.iter().sum::<i64>() + spec.modifier);
+    }
+}
+
+pub fn exact_success_probability(spec: &DiceSpec) -> Result<f64> {
+    let Some(target) = spec.target else {
+        return Err(CoreError::Validation(
+            "exact dice probability requires a target".to_string(),
+        ));
+    };
+    let combinations = exact_combinations(spec)?;
+    let mut successes = 0u64;
+    enumerate_totals(spec, combinations, |total| {
         if total >= target {
             successes += 1;
         }
-    }
+    });
     Ok(successes as f64 / combinations as f64)
+}
+
+pub fn exact_expected_total(spec: &DiceSpec) -> Result<f64> {
+    let combinations = exact_combinations(spec)?;
+    let mut sum = 0f64;
+    enumerate_totals(spec, combinations, |total| {
+        sum += total as f64;
+    });
+    Ok(sum / combinations as f64)
 }
 
 pub fn roll_dice(spec: &DiceSpec, rng: &mut SeededRng) -> Result<DiceRoll> {
@@ -221,6 +240,20 @@ mod tests {
         two_d6.target = Some(7);
         let p = exact_success_probability(&two_d6).unwrap();
         assert!((p - 21.0 / 36.0).abs() < 1e-12, "p {p}");
+    }
+
+    #[test]
+    fn exact_expected_totals_match_known_values() {
+        let two_d6 = DiceSpec::new(2, 6, 0);
+        assert!((exact_expected_total(&two_d6).unwrap() - 7.0).abs() < 1e-12);
+        let d20_plus = DiceSpec::new(1, 20, 3);
+        assert!((exact_expected_total(&d20_plus).unwrap() - 13.5).abs() < 1e-12);
+        let mut big = DiceSpec::new(20, 20, 0);
+        big.target = Some(100);
+        assert!(matches!(
+            exact_expected_total(&big),
+            Err(CoreError::Unsupported(_))
+        ));
     }
 
     #[test]
