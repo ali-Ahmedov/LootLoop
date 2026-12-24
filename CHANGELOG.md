@@ -28,3 +28,5 @@ Format follows Keep a Changelog; versioning is SemVer (tags from v0.1.0).
   (LL-020). Bundled preset projects, one per selection mechanic (LL-021).
 - Windows x64 NSIS installer packaging (LL-022); MSI bundle deferred
   until its elevated install path is verified.
+- Open-source release documentation: MIT license, contributing guide,
+  security/privacy notes, and maintainer release checklist (LL-024).

@@ -31,7 +31,7 @@ cargo check --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-npm run tauri build    # release exe + NSIS installer under target/release/bundle/
+npm run tauri build    # release exe in target/release + NSIS installer in target/release/bundle/nsis/
 ```
 
 Rust workspace members: `src-tauri` (desktop shell), `crates/lootloop-core`
@@ -41,8 +41,8 @@ and run everything from source with the commands here.
 
 ## Privacy & security
 
-LootLoop is offline-first: no accounts, telemetry, analytics, or network
-calls. Project data stays in a local SQLite database (plus JSON files you
+LootLoop is offline-first: no accounts, telemetry, analytics, or external
+network calls. Project data stays in a local SQLite database (plus JSON files you
 explicitly export/import) and survives uninstallation. See `SECURITY.md`
 for vulnerability reporting and details.
 

@@ -11,7 +11,8 @@ post-v0.1.0; GitHub Releases is the download channel meanwhile.
   `npm run format:check`, `npm run build`.
 - Update `CHANGELOG.md`: rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`,
   add a fresh `[Unreleased]` section above it, commit as
-  `docs: prepare X.Y.Z changelog` via a release branch.
+  `docs(LL-025): prepare X.Y.Z changelog` on a `release/X.Y.Z` branch
+  merged to `main` before tagging.
 
 ## 2. Build artifacts
 
@@ -22,10 +23,18 @@ npm run tauri build
 Produces `target\release\bundle\nsis\lootloop_X.Y.Z_x64-setup.exe`
 (the v0.1 installer target) and `target\release\lootloop.exe`.
 
-Compute checksums and keep them with the release assets:
+Compute checksums for both assets and write `SHA256SUMS.txt`
+next to them (filenames only, lowercase hex as produced):
 
 ```powershell
-Get-FileHash target\release\bundle\nsis\lootloop_X.Y.Z_x64-setup.exe -Algorithm SHA256
+$files = @(
+  "target\release\bundle\nsis\lootloop_X.Y.Z_x64-setup.exe",
+  "target\release\lootloop.exe"
+)
+$files | ForEach-Object {
+  $h = Get-FileHash $_ -Algorithm SHA256
+  "$($h.Hash.ToLower())  $(Split-Path $_ -Leaf)"
+} | Set-Content SHA256SUMS.txt
 ```
 
 ## 3. Tag and publish

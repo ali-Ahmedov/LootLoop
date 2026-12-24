@@ -2,7 +2,8 @@
 
 ## Supported versions
 
-Only the latest release and `main` receive security fixes.
+Once v0.1.0 is published, only the latest release and `main` receive
+security fixes. Before the first tagged release, only `main` is supported.
 
 ## Reporting a vulnerability
 
@@ -16,8 +17,10 @@ steps; you will get an acknowledgement as soon as practical.
 
 LootLoop is offline-first by design:
 
-- No accounts, telemetry, analytics, or network calls in the app.
-  The engine, UI, and local database run entirely on your machine.
+- No accounts, telemetry, analytics, remote APIs, or other external
+  network calls in the app. The engine, UI, and local database run
+  entirely on your machine; the only fetch is loading bundled preset
+  files from the app's own local assets.
 - Project data lives in a local SQLite database under your OS app-data
   folder (`%APPDATA%\com.lootloop.app\lootloop.db` on Windows) and in
   JSON files only where you explicitly export/import them.
