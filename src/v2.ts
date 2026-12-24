@@ -30,6 +30,7 @@ export interface V2Samples {
 export interface V2Exact {
   exact_success_probability?: number;
   exact_expected_roll_value?: number;
+  exact_expected_attempts?: number;
   unsupported?: string;
   expected_roll_value_unsupported?: string;
 }
