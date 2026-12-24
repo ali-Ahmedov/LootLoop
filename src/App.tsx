@@ -1158,6 +1158,9 @@ function App() {
                 ? `Exact success probability: ${v2Report.exact.exact_success_probability}`
                 : "Exact probability unsupported — simulation result"}
             </p>
+            {v2Report.exact.exact_expected_attempts !== undefined && (
+              <p>Expected attempts to success: {v2Report.exact.exact_expected_attempts}</p>
+            )}
             <p>
               Attempts: {v2Report.attempts_done}
               {v2Report.stopped_by !== null &&
