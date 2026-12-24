@@ -17,9 +17,12 @@ pub fn roll_integer_range(min: i64, max: i64, rng: &mut SeededRng) -> Result<i64
             "integer_range min {min} greater than max {max}"
         )));
     }
-    let span = (max - min) as u64 + 1;
-    let draw = (rng.next_unit() * span as f64) as u64;
-    Ok(min + (draw.min(span - 1) as i64))
+    let span = (max as i128 - min as i128 + 1) as u128;
+    if span == (1u128 << 64) {
+        return Ok(rng.next_u64() as i64);
+    }
+    let draw = (rng.next_unit() * span as f64) as u128;
+    Ok((min as i128 + draw.min(span - 1) as i128) as i64)
 }
 
 pub fn roll_decimal_range(min: f64, max: f64, rng: &mut SeededRng) -> Result<f64> {
@@ -33,7 +36,14 @@ pub fn roll_decimal_range(min: f64, max: f64, rng: &mut SeededRng) -> Result<f64
             "decimal_range min {min} greater than max {max}"
         )));
     }
-    Ok(min + rng.next_unit() * (max - min))
+    let unit = rng.next_unit();
+    let value = min * (1.0 - unit) + max * unit;
+    if !value.is_finite() {
+        return Err(CoreError::Validation(
+            "decimal_range roll is not finite".to_string(),
+        ));
+    }
+    Ok(value.clamp(min, max))
 }
 
 #[cfg(test)]
@@ -89,6 +99,20 @@ mod tests {
             let v = roll_decimal_range(-2.5, 7.5, &mut rng).unwrap();
             assert!((-2.5..7.5).contains(&v), "value {v}");
         }
+    }
+
+    #[test]
+    fn extreme_bounds_do_not_overflow() {
+        let mut rng = SeededRng::new(3);
+        let full = roll_integer_range(i64::MIN, i64::MAX, &mut rng).unwrap();
+        let _ = full;
+        for _ in 0..100 {
+            let v = roll_decimal_range(-1e308, 1e308, &mut rng).unwrap();
+            assert!(v.is_finite(), "value {v}");
+            assert!((-1e308..=1e308).contains(&v));
+        }
+        let shifted = roll_integer_range(i64::MAX - 2, i64::MAX, &mut rng).unwrap();
+        assert!((i64::MAX - 2..=i64::MAX).contains(&shifted));
     }
 
     #[test]

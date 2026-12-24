@@ -513,13 +513,15 @@ pub fn exact_source_success_probability(
             Ok(p)
         }
         SourceKind::IntegerRange | SourceKind::DecimalRange => {
+            let mut bounds = Vec::new();
             for field in [&source.min, &source.max] {
                 let field = required(field, entry_id, "range bound")?;
                 if field_reads_state(field, defs) {
                     return Err(unsupported_exact(entry_id, "range bounds read state"));
                 }
-                eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+                bounds.push(eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?);
             }
+            validate_range_bounds(entry_id, source.kind, bounds[0], bounds[1])?;
             Ok(1.0)
         }
         SourceKind::Dice => {
@@ -561,11 +563,12 @@ pub fn exact_source_success_probability(
                 .map(|k| k.count)
                 .unwrap_or_else(|| source.keep_count.unwrap_or(count as u32));
             spec.target = Some(target);
-            crate::dice::exact_success_probability(&spec)
-                .map_err(|e| validation(entry_id, e.to_string()))
+            crate::dice::exact_success_probability(&spec).map_err(|e| exact_map_err(e, entry_id))
         }
         SourceKind::WeightedSingle => {
-            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            let Some(table) = table_for_exact(sources, entry_id, defs, ctx)? else {
+                return Ok(0.0);
+            };
             if table.outcomes.iter().any(|o| o.enabled && o.weight > 0.0) {
                 Ok(1.0)
             } else {
@@ -576,7 +579,9 @@ pub fn exact_source_success_probability(
             }
         }
         SourceKind::IndependentRolls => {
-            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            let Some(table) = table_for_exact(sources, entry_id, defs, ctx)? else {
+                return Ok(0.0);
+            };
             let mut none_probability = 1.0f64;
             for outcome in &table.outcomes {
                 if !outcome.enabled {
@@ -599,7 +604,9 @@ pub fn exact_source_success_probability(
             Ok(1.0 - none_probability)
         }
         SourceKind::MultipleWeighted => {
-            let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+            let Some(table) = table_for_exact(sources, entry_id, defs, ctx)? else {
+                return Ok(0.0);
+            };
             let SelectionConfig::MultipleWeighted { draws, .. } = table.selection else {
                 return Err(unsupported_exact(
                     entry_id,
@@ -713,7 +720,8 @@ pub fn exact_expected_roll_value(
                     eval_num(ctx, &empty_state, &empty_roll, entry_id, field)
                 })
                 .collect::<Result<Vec<f64>>>()?;
-            Ok((bounds[0] + bounds[1]) / 2.0)
+            validate_range_bounds(entry_id, source.kind, bounds[0], bounds[1])?;
+            Ok(bounds[0] * 0.5 + bounds[1] * 0.5)
         }
         SourceKind::Dice => {
             let resolve_int = |field: &FormulaOrValue, name: &str| -> Result<i64> {
@@ -751,8 +759,7 @@ pub fn exact_expected_roll_value(
                 .as_ref()
                 .map(|k| k.count)
                 .unwrap_or_else(|| source.keep_count.unwrap_or(count as u32));
-            crate::dice::exact_expected_total(&spec)
-                .map_err(|e| validation(entry_id, e.to_string()))
+            crate::dice::exact_expected_total(&spec).map_err(|e| exact_map_err(e, entry_id))
         }
         SourceKind::WeightedSingle
         | SourceKind::IndependentRolls
@@ -763,12 +770,33 @@ pub fn exact_expected_roll_value(
     }
 }
 
+fn validate_range_bounds(entry_id: &str, kind: SourceKind, lo: f64, hi: f64) -> Result<()> {
+    if !lo.is_finite() || !hi.is_finite() || lo > hi {
+        return Err(validation(
+            entry_id,
+            format!("range bounds {lo}..{hi} are not finite or are inverted"),
+        ));
+    }
+    if kind == SourceKind::IntegerRange {
+        as_int(lo, entry_id, "min")?;
+        as_int(hi, entry_id, "max")?;
+    }
+    Ok(())
+}
+
+fn exact_map_err(error: CoreError, entry_id: &str) -> CoreError {
+    match error {
+        CoreError::Unsupported(message) => CoreError::Unsupported(message),
+        other => validation(entry_id, other.to_string()),
+    }
+}
+
 fn table_for_exact(
     sources: &[SourceDef],
     entry_id: &str,
     defs: &[VariableDef],
     ctx: &EvalContext,
-) -> Result<RewardTable> {
+) -> Result<Option<RewardTable>> {
     let source = sources
         .iter()
         .find(|s| s.id == entry_id)
@@ -788,6 +816,12 @@ fn table_for_exact(
         if !outcome.enabled {
             continue;
         }
+        if !outcome.effects.is_empty() {
+            return Err(unsupported_exact(
+                entry_id,
+                "outcome effects are not accounted for in exact table queries",
+            ));
+        }
         for field in [&outcome.weight, &outcome.probability] {
             if let Some(field) = field
                 && field_reads_state(field, defs)
@@ -799,9 +833,28 @@ fn table_for_exact(
             }
         }
     }
+    if let Some(draws) = &source.draws
+        && field_reads_state(draws, defs)
+    {
+        return Err(unsupported_exact(entry_id, "draws reads state"));
+    }
     let empty_state: HashMap<String, Value> = HashMap::new();
     let empty_roll: HashMap<String, Value> = HashMap::new();
-    build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)
+    if let Some(condition) = &source.condition {
+        if text_reads_state(condition, defs) {
+            return Err(unsupported_exact(entry_id, "condition reads state"));
+        }
+        if !eval_bool(ctx, &empty_state, &empty_roll, entry_id, condition)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(build_reward_table(
+        source,
+        ctx,
+        &empty_state,
+        &empty_roll,
+        entry_id,
+    )?))
 }
 
 pub fn exact_table_item_probability(
@@ -811,8 +864,10 @@ pub fn exact_table_item_probability(
     defs: &[VariableDef],
     ctx: &EvalContext,
 ) -> Result<f64> {
-    let table = table_for_exact(sources, entry_id, defs, ctx)?;
-    crate::exact::item_probability(&table, item_id).map_err(|e| validation(entry_id, e.to_string()))
+    let Some(table) = table_for_exact(sources, entry_id, defs, ctx)? else {
+        return Ok(0.0);
+    };
+    crate::exact::item_probability(&table, item_id).map_err(|e| exact_map_err(e, entry_id))
 }
 
 pub fn exact_table_expected_quantity(
@@ -822,9 +877,10 @@ pub fn exact_table_expected_quantity(
     defs: &[VariableDef],
     ctx: &EvalContext,
 ) -> Result<f64> {
-    let table = table_for_exact(sources, entry_id, defs, ctx)?;
-    crate::exact::expected_item_quantity(&table, item_id)
-        .map_err(|e| validation(entry_id, e.to_string()))
+    let Some(table) = table_for_exact(sources, entry_id, defs, ctx)? else {
+        return Ok(0.0);
+    };
+    crate::exact::expected_item_quantity(&table, item_id).map_err(|e| exact_map_err(e, entry_id))
 }
 
 fn build_reward_table(
@@ -1933,6 +1989,38 @@ mod tests {
         assert!(validate_sources(&[gated.clone()]).is_err());
         gated.condition = None;
         validate_sources(&[gated]).unwrap();
+    }
+
+    #[test]
+    fn exact_table_queries_respect_condition_and_effects() {
+        let defs: Vec<VariableDef> = vec![];
+        let ctx = ctx_with(defs.clone());
+        let mut table = SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::WeightedSingle,
+            condition: Some("false".to_string()),
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::literal(1.0)),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert_eq!(
+            exact_table_item_probability(&[table.clone()], "t", "ammo", &defs, &ctx).unwrap(),
+            0.0
+        );
+        table.condition = None;
+        table.outcomes[0].effects = vec![Effect::GrantItem {
+            item: "extra".to_string(),
+            quantity: GrantQuantity::amount(FormulaOrValue::literal(1.0)),
+        }];
+        assert!(matches!(
+            exact_table_item_probability(&[table], "t", "ammo", &defs, &ctx),
+            Err(CoreError::Unsupported(_))
+        ));
     }
 
     #[test]
