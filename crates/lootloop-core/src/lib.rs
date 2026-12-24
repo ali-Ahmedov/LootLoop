@@ -47,7 +47,7 @@ pub use formula::{
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use model_v2::{
     CategoryV2, CurveDef, CurvePoint, ItemPropertyValue, ItemV2, ProfileDef, ProjectV2,
-    SCHEMA_VERSION_V2, curves_map,
+    SCHEMA_VERSION_V2, curves_map, evaluate_item_property,
 };
 pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
 pub use rng::SeededRng;

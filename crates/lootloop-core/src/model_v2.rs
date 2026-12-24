@@ -74,6 +74,21 @@ pub struct ProjectV2 {
 
 pub const SCHEMA_VERSION_V2: u32 = 2;
 
+pub fn evaluate_item_property(
+    item: &ItemV2,
+    key: &str,
+    ctx: &crate::variables::EvalContext,
+) -> crate::formula::FormulaResult<Value> {
+    match item.properties.get(key) {
+        Some(ItemPropertyValue::Literal { literal }) => Ok(literal.clone()),
+        Some(ItemPropertyValue::Formula { formula }) => ctx.eval(formula),
+        None => Err(crate::formula::FormulaError::UnknownName(format!(
+            "{key} (no such property on item {})",
+            item.id
+        ))),
+    }
+}
+
 pub fn curves_map(defs: &[CurveDef]) -> Result<HashMap<String, Curve>> {
     let mut map: HashMap<String, Curve> = HashMap::new();
     for def in defs {
@@ -131,6 +146,49 @@ mod tests {
         let ctx = EvalContext::new(vec![], HashMap::new(), curves);
         assert_eq!(ctx.eval("xp_curve(3)").unwrap(), Value::Num(50.0));
         assert_eq!(ctx.eval("xp_curve(99)").unwrap(), Value::Num(300.0));
+    }
+
+    #[test]
+    fn item_property_formulas_evaluate() {
+        use crate::variables::{EvalContext, VarKind, VariableDef};
+        let item = ItemV2 {
+            id: "sword".to_string(),
+            name: "Sword".to_string(),
+            category_id: None,
+            properties: [
+                (
+                    "sell_value".to_string(),
+                    ItemPropertyValue::Formula {
+                        formula: "round(base_price * rarity_multiplier)".to_string(),
+                    },
+                ),
+                (
+                    "rarity".to_string(),
+                    ItemPropertyValue::Literal {
+                        literal: Value::Choice("rare".to_string()),
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let ctx = EvalContext::new(
+            vec![
+                VariableDef::input("base_price", VarKind::Number, Value::Num(250.0)),
+                VariableDef::input("rarity_multiplier", VarKind::Number, Value::Num(1.5)),
+            ],
+            HashMap::new(),
+            HashMap::new(),
+        );
+        assert_eq!(
+            evaluate_item_property(&item, "sell_value", &ctx).unwrap(),
+            Value::Num(375.0)
+        );
+        assert_eq!(
+            evaluate_item_property(&item, "rarity", &ctx).unwrap(),
+            Value::Choice("rare".to_string())
+        );
+        assert!(evaluate_item_property(&item, "missing", &ctx).is_err());
     }
 
     #[test]

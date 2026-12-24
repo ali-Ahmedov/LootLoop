@@ -339,6 +339,33 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
     if let Some(condition) = &source.condition {
         check_roll_references(source, condition, &[], "source condition")?;
     }
+    let mut parameter_fields: Vec<&FormulaOrValue> = Vec::new();
+    parameter_fields.extend(
+        [
+            &source.probability,
+            &source.min,
+            &source.max,
+            &source.dice_count,
+            &source.dice_sides,
+            &source.dice_modifier,
+            &source.target,
+            &source.draws,
+        ]
+        .into_iter()
+        .flatten(),
+    );
+    for outcome in &source.outcomes {
+        parameter_fields.extend(
+            [&outcome.weight, &outcome.probability]
+                .into_iter()
+                .flatten(),
+        );
+    }
+    for field in parameter_fields {
+        if let FormulaOrValue::Formula(text) = field {
+            check_roll_references(source, text, &[], "parameter")?;
+        }
+    }
     let allowed_roll_names: &[&str] = match source.kind {
         SourceKind::Chance => &["success"],
         SourceKind::IntegerRange | SourceKind::DecimalRange => &["roll_value", "success"],
@@ -2094,6 +2121,31 @@ mod tests {
         let outcome = attempt_source(&sources, "t", &ctx, &mut state, &mut rng).unwrap();
         assert!(outcome.grants.is_empty());
         assert!(!outcome.success);
+    }
+
+    #[test]
+    fn validate_sources_rejects_roll_refs_in_parameters() {
+        let bad = SourceDef {
+            id: "c".to_string(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::formula("roll_value")),
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[bad]).is_err());
+
+        let bad_weight = SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::formula("success")),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[bad_weight]).is_err());
     }
 
     #[test]
