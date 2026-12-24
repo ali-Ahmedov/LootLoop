@@ -23,7 +23,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "publisher": "LootLoop contributors",
     "shortDescription": "Design, simulate, test and compare game loot systems",
     "longDescription": "LootLoop is an offline-first desktop application for designing, simulating, testing and comparing game loot systems with exact probabilities and seeded Monte Carlo simulation.",
