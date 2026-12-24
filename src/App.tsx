@@ -27,7 +27,7 @@ import {
   projectFormIssues,
   validateRunInputs,
 } from "./project";
-import { runV2Scenario, validateV2Project } from "./v2";
+import { V2_PRESET_FILES, runV2Scenario, validateV2Project } from "./v2";
 
 type SectionId =
   | "projects"
@@ -125,6 +125,7 @@ function App() {
   const [v2Seed, setV2Seed] = useState("42");
   const [v2Result, setV2Result] = useState("");
   const [v2Busy, setV2Busy] = useState(false);
+  const [v2PresetFile, setV2PresetFile] = useState(V2_PRESET_FILES[0]);
   const [project, setProject] = useState<Project | null>(null);
   const [activeTableId, setActiveTableId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("");
@@ -992,6 +993,16 @@ function App() {
   }
 
   function renderV2() {
+    const loadV2Preset = async () => {
+      try {
+        const response = await fetch(`presets-v2/${v2PresetFile}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        setV2Json(await response.text());
+        setNotice({ kind: "info", text: "Preset loaded into the editor." });
+      } catch (error) {
+        setNotice({ kind: "error", text: String(error) });
+      }
+    };
     const runValidate = async () => {
       setV2Busy(true);
       try {
@@ -1028,6 +1039,24 @@ function App() {
           CLI schema), validate it, then run its first scenario with a seed.
           Results are exact where supported, otherwise simulated.
         </p>
+        <div className="editor-form">
+          <label>
+            Preset
+            <select
+              value={v2PresetFile}
+              onChange={(event) => setV2PresetFile(event.target.value)}
+            >
+              {V2_PRESET_FILES.map((preset) => (
+                <option key={preset} value={preset}>
+                  {preset.replace(".json", "").split("-").join(" ")}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => void loadV2Preset()}>
+            Load preset
+          </button>
+        </div>
         <label>
           Project JSON
           <textarea

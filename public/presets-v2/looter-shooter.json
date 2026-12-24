@@ -1,0 +1,135 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-looter-shooter",
+    "name": "Looter Shooter",
+    "items": [
+      { "id": "rifle", "name": "Rifle", "category_id": "weapons", "properties": { "rarity": { "literal": "rare" } } },
+      { "id": "armor-plate", "name": "Armor Plate", "category_id": "gear", "properties": {} },
+      { "id": "stim", "name": "Stim", "category_id": "consumables", "properties": {} },
+      { "id": "ammo", "name": "Ammo", "category_id": "consumables", "properties": {} },
+      { "id": "scrap", "name": "Scrap", "category_id": "materials", "properties": {} }
+    ],
+    "categories": [
+      { "id": "weapons", "name": "Weapons" },
+      { "id": "gear", "name": "Gear" },
+      { "id": "consumables", "name": "Consumables" },
+      { "id": "materials", "name": "Materials" }
+    ],
+    "variables": [
+      {
+        "id": "crit_chance",
+        "name": "Crit chance",
+        "label": "Bonus independent-roll probability",
+        "role": "input",
+        "kind": "number",
+        "default": 0.1
+      },
+      {
+        "id": "armor_pierce",
+        "name": "Armor pierce",
+        "label": "Flat bonus to headshot rolls",
+        "role": "input",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "kills",
+        "name": "Kills",
+        "label": "Confirmed kills",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "ammo_spent",
+        "name": "Ammo spent",
+        "label": "Rounds expended",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "updates": [
+          {
+            "on": "attempt",
+            "effect": { "type": "add", "variable": "ammo_spent", "value": 25 }
+          }
+        ]
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "enemy-drop",
+        "name": "Enemy drop",
+        "kind": "weighted_single",
+        "outcomes": [
+          { "id": "rifle-drop", "item_id": "rifle", "weight": 2, "quantity": { "min": 1, "max": 1 }, "enabled": true, "effects": [] },
+          { "id": "armor-drop", "item_id": "armor-plate", "weight": 1, "quantity": { "min": 1, "max": 1 }, "enabled": true, "effects": [] },
+          { "id": "stim-drop", "item_id": "stim", "weight": 5, "quantity": { "min": 1, "max": 2 }, "enabled": true, "effects": [] },
+          { "id": "ammo-drop", "item_id": "ammo", "weight": 50, "quantity": { "min": 5, "max": 15 }, "enabled": true, "effects": [] },
+          { "id": "scrap-drop", "item_id": "scrap", "weight": 37, "quantity": { "min": 1, "max": 3 }, "enabled": true, "effects": [] }
+        ]
+      },
+      {
+        "id": "ambush-loot",
+        "name": "Ambush loot",
+        "kind": "independent_rolls",
+        "outcomes": [
+          { "id": "stim-find", "item_id": "stim", "probability": "crit_chance", "weight": 1, "quantity": { "min": 1, "max": 1 }, "enabled": true, "effects": [] },
+          { "id": "ammo-find", "item_id": "ammo", "probability": 0.6, "weight": 1, "quantity": { "min": 3, "max": 6 }, "enabled": true, "effects": [] }
+        ]
+      },
+      {
+        "id": "headshot",
+        "name": "Headshot",
+        "kind": "dice",
+        "count": 1,
+        "sides": 20,
+        "modifier": "armor_pierce",
+        "keep": { "mode": "none", "count": 1 },
+        "target": 18,
+        "outcomes": [
+          {
+            "id": "kill",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              { "type": "add", "variable": "kills", "value": 1 }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      { "id": "rookie", "name": "Rookie", "inputs": { "crit_chance": 0.1, "armor_pierce": 0 } },
+      { "id": "veteran", "name": "Veteran", "inputs": { "crit_chance": 0.25, "armor_pierce": 3 } }
+    ],
+    "scenarios": [
+      {
+        "id": "raid",
+        "name": "Two hundred raids",
+        "source_id": "enemy-drop",
+        "profile_id": "rookie",
+        "attempts": 200,
+        "track_variable": "ammo_spent",
+        "stop_conditions": []
+      },
+      {
+        "id": "ambush",
+        "name": "Ambush checks",
+        "source_id": "ambush-loot",
+        "profile_id": "veteran",
+        "attempts": 200,
+        "stop_conditions": []
+      },
+      {
+        "id": "headshots",
+        "name": "Headshot drills",
+        "source_id": "headshot",
+        "profile_id": "veteran",
+        "attempts": 200,
+        "stop_conditions": []
+      }
+    ]
+  }
+}

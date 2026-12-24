@@ -1,0 +1,140 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-rpg-grind",
+    "name": "RPG Grind",
+    "items": [
+      {
+        "id": "goblin-ear",
+        "name": "Goblin Ear",
+        "properties": {
+          "rarity": { "literal": "common" },
+          "sell_value": { "formula": "round(5 * (1 + luck))" }
+        }
+      }
+    ],
+    "categories": [{ "id": "materials", "name": "Materials" }],
+    "variables": [
+      {
+        "id": "level",
+        "name": "Level",
+        "label": "Character level",
+        "role": "input",
+        "kind": "number",
+        "default": 1
+      },
+      {
+        "id": "luck",
+        "name": "Luck",
+        "label": "Luck bonus",
+        "role": "input",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "xp",
+        "name": "XP",
+        "label": "Experience points",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "gold",
+        "name": "Gold",
+        "label": "Gold carried",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "xp_needed",
+        "name": "XP needed",
+        "label": "XP required for next level",
+        "role": "derived",
+        "kind": "number",
+        "formula": "xp_curve(level)"
+      }
+    ],
+    "curves": [
+      {
+        "id": "xp_curve",
+        "points": [
+          { "x": 1, "y": 100 },
+          { "x": 2, "y": 250 },
+          { "x": 5, "y": 600 },
+          { "x": 10, "y": 1500 }
+        ],
+        "interpolation": "step"
+      }
+    ],
+    "sources": [
+      {
+        "id": "battle",
+        "name": "Battle",
+        "kind": "chance",
+        "probability": "min(0.4 + 0.05 * level, 0.95)",
+        "outcomes": [
+          {
+            "id": "win",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              { "type": "trigger_source", "source": "xp-range" },
+              { "type": "trigger_source", "source": "gold-range" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "xp-range",
+        "name": "XP Range",
+        "kind": "integer_range",
+        "min": "5 + level",
+        "max": "15 + level * 2",
+        "outcomes": [
+          {
+            "id": "grant-xp",
+            "enabled": true,
+            "effects": [
+              { "type": "add", "variable": "xp", "value": "roll_value" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "gold-range",
+        "name": "Gold Range",
+        "kind": "integer_range",
+        "min": 3,
+        "max": 9,
+        "outcomes": [
+          {
+            "id": "grant-gold",
+            "enabled": true,
+            "effects": [
+              { "type": "add", "variable": "gold", "value": "roll_value" }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      { "id": "novice", "name": "Level 1 novice", "inputs": { "level": 1, "luck": 0 } },
+      { "id": "veteran", "name": "Level 5 veteran", "inputs": { "level": 5, "luck": 2 } }
+    ],
+    "scenarios": [
+      {
+        "id": "grind",
+        "name": "Grind to 300 XP",
+        "source_id": "battle",
+        "profile_id": "novice",
+        "attempts": 500,
+        "track_variable": "xp",
+        "stop_conditions": [
+          { "kind": "level_reached", "variable": "xp", "value": 300 }
+        ]
+      }
+    ]
+  }
+}

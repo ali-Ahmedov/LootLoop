@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export const V2_PRESET_FILES = [
+  "rpg-grind.json",
+  "gacha-pity.json",
+  "looter-shooter.json",
+];
+
 export interface ApiEnvelope<T> {
   schema_version: number;
   data: T;
