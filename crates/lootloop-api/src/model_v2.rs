@@ -140,6 +140,11 @@ fn scenario_report_inner(
             "mean": sample_mean(&result.samples),
             "p50": percentile(&result.samples, 50.0),
             "p90": percentile(&result.samples, 90.0),
+            "series": if result.samples.len() <= 10_000 {
+                serde_json::json!(result.samples)
+            } else {
+                serde_json::Value::Null
+            },
         })
     };
     Ok(serde_json::json!({

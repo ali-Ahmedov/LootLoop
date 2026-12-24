@@ -41,6 +41,7 @@ export interface V2Samples {
   mean: number | null;
   p50: number | null;
   p90: number | null;
+  series: number[] | null;
 }
 
 export interface V2Exact {

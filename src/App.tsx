@@ -1186,6 +1186,34 @@ function App() {
                 {v2Report.samples.mean}, median: {v2Report.samples.p50}
               </p>
             )}
+            {v2Report.samples !== null &&
+              v2Report.samples.series !== null &&
+              v2Report.samples.series.length > 1 &&
+              (() => {
+                const series = v2Report.samples?.series ?? [];
+                if (series.length <= 1) {
+                  return null;
+                }
+                const min = Math.min(...series);
+                const max = Math.max(...series);
+                const range = max - min;
+                const points = series
+                  .map(
+                    (value, index) =>
+                      `${(index / (series.length - 1)) * 260},${55 - (range === 0 ? 0 : ((value - min) / range) * 50)}`,
+                  )
+                  .join(" ");
+                return (
+                  <svg
+                    width="260"
+                    height="60"
+                    role="img"
+                    aria-label="Tracked value over attempts"
+                  >
+                    <polyline fill="none" stroke="currentColor" points={points} />
+                  </svg>
+                );
+              })()}
             <p>
               Attempts: {v2Report.attempts_done}
               {v2Report.stopped_by !== null &&
