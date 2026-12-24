@@ -132,6 +132,7 @@ function App() {
   const [v2Busy, setV2Busy] = useState(false);
   const [v2PresetFile, setV2PresetFile] = useState(V2_PRESET_FILES[0]);
   const [v2Report, setV2Report] = useState<V2ScenarioReport | null>(null);
+  const [v2ScenarioId, setV2ScenarioId] = useState<string | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [activeTableId, setActiveTableId] = useState<string | null>(null);
   const [categoryName, setCategoryName] = useState("");
@@ -1028,7 +1029,7 @@ function App() {
         const seed = Number(v2Seed);
         const report = await runV2Scenario(
           v2Json,
-          null,
+          v2ScenarioId,
           Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 42,
         );
         setV2Report(report);
@@ -1040,6 +1041,19 @@ function App() {
         setV2Busy(false);
       }
     };
+    const v2ScenarioIds: string[] = (() => {
+      try {
+        const parsed = JSON.parse(v2Json) as {
+          project?: { scenarios?: { id?: unknown }[] };
+        };
+        const list = parsed.project?.scenarios ?? [];
+        return list
+          .map((scenario) => scenario.id)
+          .filter((id): id is string => typeof id === "string");
+      } catch {
+        return [];
+      }
+    })();
     return (
       <section className="panel">
         <p>
@@ -1081,6 +1095,26 @@ function App() {
             onChange={(event) => setV2Seed(event.target.value)}
           />
         </label>
+        {v2ScenarioIds.length > 0 && (
+          <label>
+            Scenario
+            <select
+              value={v2ScenarioId ?? ""}
+              onChange={(event) =>
+                setV2ScenarioId(
+                  event.target.value === "" ? null : event.target.value,
+                )
+              }
+            >
+              <option value="">First scenario</option>
+              {v2ScenarioIds.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div>
           <button type="button" disabled={v2Busy} onClick={runValidate}>
             Validate
