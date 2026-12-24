@@ -71,15 +71,10 @@ pub struct DiceRoll {
     pub critical_failure: bool,
 }
 
-pub fn roll_dice(spec: &DiceSpec, rng: &mut SeededRng) -> Result<DiceRoll> {
-    spec.validate()?;
-    let mut faces = Vec::with_capacity(spec.count as usize);
-    for _ in 0..spec.count {
-        let unit = rng.next_unit();
-        let face = 1 + (unit * f64::from(spec.sides)) as i64;
-        faces.push(face.min(i64::from(spec.sides)));
-    }
-    let mut kept = faces.clone();
+pub const MAX_EXACT_COMBINATIONS: u64 = 1_000_000;
+
+fn kept_faces(spec: &DiceSpec, faces: &[i64]) -> Vec<i64> {
+    let mut kept = faces.to_vec();
     match spec.keep_mode {
         KeepMode::None => {}
         KeepMode::Highest => {
@@ -91,6 +86,50 @@ pub fn roll_dice(spec: &DiceSpec, rng: &mut SeededRng) -> Result<DiceRoll> {
             kept.truncate(spec.keep_count as usize);
         }
     }
+    kept
+}
+
+pub fn exact_success_probability(spec: &DiceSpec) -> Result<f64> {
+    spec.validate()?;
+    let Some(target) = spec.target else {
+        return Err(CoreError::Validation(
+            "exact dice probability requires a target".to_string(),
+        ));
+    };
+    let combinations = (spec.sides as u64).checked_pow(spec.count).ok_or_else(|| {
+        CoreError::Unsupported("dice combinations overflow enumeration".to_string())
+    })?;
+    if combinations > MAX_EXACT_COMBINATIONS {
+        return Err(CoreError::Unsupported(format!(
+            "dice combinations {combinations} exceed exact cap {MAX_EXACT_COMBINATIONS}"
+        )));
+    }
+    let mut successes = 0u64;
+    for index in 0..combinations {
+        let mut remainder = index;
+        let mut faces = Vec::with_capacity(spec.count as usize);
+        for _ in 0..spec.count {
+            faces.push((remainder % u64::from(spec.sides)) as i64 + 1);
+            remainder /= u64::from(spec.sides);
+        }
+        let kept = kept_faces(spec, &faces);
+        let total: i64 = kept.iter().sum::<i64>() + spec.modifier;
+        if total >= target {
+            successes += 1;
+        }
+    }
+    Ok(successes as f64 / combinations as f64)
+}
+
+pub fn roll_dice(spec: &DiceSpec, rng: &mut SeededRng) -> Result<DiceRoll> {
+    spec.validate()?;
+    let mut faces = Vec::with_capacity(spec.count as usize);
+    for _ in 0..spec.count {
+        let unit = rng.next_unit();
+        let face = 1 + (unit * f64::from(spec.sides)) as i64;
+        faces.push(face.min(i64::from(spec.sides)));
+    }
+    let kept = kept_faces(spec, &faces);
     let total: i64 = kept.iter().sum::<i64>() + spec.modifier;
     let success = spec.target.map(|t| total >= t);
     let critical_success = spec.target.is_some()
@@ -168,6 +207,30 @@ mod tests {
         let mut sorted = roll.faces.clone();
         sorted.sort_unstable();
         assert_eq!(roll.kept, sorted[..2].to_vec());
+    }
+
+    #[test]
+    fn exact_probabilities_match_known_values() {
+        let mut d20 = DiceSpec::new(1, 20, 3);
+        d20.target = Some(15);
+        let p = exact_success_probability(&d20).unwrap();
+        assert!((p - 0.45).abs() < 1e-12, "p {p}");
+
+        let mut two_d6 = DiceSpec::new(2, 6, 0);
+        two_d6.target = Some(7);
+        let p = exact_success_probability(&two_d6).unwrap();
+        assert!((p - 21.0 / 36.0).abs() < 1e-12, "p {p}");
+    }
+
+    #[test]
+    fn exact_probability_requires_target_and_respects_cap() {
+        assert!(exact_success_probability(&DiceSpec::new(1, 20, 0)).is_err());
+        let mut big = DiceSpec::new(20, 20, 0);
+        big.target = Some(100);
+        assert!(matches!(
+            exact_success_probability(&big),
+            Err(CoreError::Unsupported(_))
+        ));
     }
 
     #[test]
