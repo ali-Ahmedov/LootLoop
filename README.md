@@ -47,7 +47,7 @@ Build it with `cargo build -p lootloop-cli` (binary:
 `target/debug/lootloop-cli.exe`, or `target/release/` for release builds).
 
 ```
-lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]
 lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
