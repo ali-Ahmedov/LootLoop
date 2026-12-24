@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyProject, nextId, type Project } from "./model";
 import {
+  buildReport,
   errorText,
   importRejection,
   parseAssertionResultsEnvelope,
@@ -275,6 +276,33 @@ describe("project file envelope", () => {
     const project = validProject();
     project.id = "";
     expect(importRejection(project)).toContain("id must not be empty");
+  });
+});
+
+describe("buildReport", () => {
+  it("assembles a self-describing report with run metadata", () => {
+    const project = validProject();
+    const report = buildReport({
+      project,
+      sourceId: "src",
+      simulation: {
+        seed: 42,
+        iterations: 100,
+        total_grants: 100,
+        outcomes: [],
+        items: [],
+      },
+      exact: null,
+      assertions: null,
+    });
+    expect(report.schema_version).toBe(1);
+    expect(report.kind).toBe("lootloop-simulation-report");
+    expect(report.project).toEqual({ id: project.id, name: project.name });
+    expect(report.source_name).toBe("Source");
+    expect(report.simulation.seed).toBe(42);
+    expect(report.simulation.iterations).toBe(100);
+    expect(report.exact).toBeNull();
+    expect(report.assertions).toBeNull();
   });
 });
 

@@ -522,6 +522,37 @@ function nullableNumber(value: unknown, path: string): number | null {
 
 export type EnvelopeResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
+export interface SimulationReport {
+  schema_version: 1;
+  kind: "lootloop-simulation-report";
+  project: { id: string; name: string };
+  source_id: string;
+  source_name: string;
+  simulation: SimulationResult;
+  exact: ExactSummary | null;
+  assertions: AssertionResult[] | null;
+}
+
+export function buildReport(args: {
+  project: Project;
+  sourceId: string;
+  simulation: SimulationResult;
+  exact: ExactSummary | null;
+  assertions: AssertionResult[] | null;
+}): SimulationReport {
+  const source = args.project.reward_sources.find((s) => s.id === args.sourceId);
+  return {
+    schema_version: 1,
+    kind: "lootloop-simulation-report",
+    project: { id: args.project.id, name: args.project.name },
+    source_id: args.sourceId,
+    source_name: source?.name ?? args.sourceId,
+    simulation: args.simulation,
+    exact: args.exact,
+    assertions: args.assertions,
+  };
+}
+
 export function parseSimulationEnvelope(value: unknown): EnvelopeResult<SimulationResult> {
   try {
     const data = envelopeData(value);

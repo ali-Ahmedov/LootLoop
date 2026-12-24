@@ -15,6 +15,7 @@ import {
   type SimulationResult,
 } from "./model";
 import {
+  buildReport,
   errorText,
   parseAssertionResultsEnvelope,
   parseCompareEnvelope,
@@ -125,6 +126,7 @@ function App() {
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [exactResult, setExactResult] = useState<ExactSummary | null>(null);
   const [runLabel, setRunLabel] = useState<string | null>(null);
+  const [runSourceId, setRunSourceId] = useState<string | null>(null);
   const projectRef = useRef<Project | null>(null);
   const baselineRef = useRef<Project | null>(null);
   const assertionsRef = useRef<Assertion[]>([]);
@@ -264,6 +266,7 @@ function App() {
       setExactResult(exact.data);
       setSimResult(simulation.data);
       setRunLabel(source.name);
+      setRunSourceId(source.id);
       showInfo(`Simulation complete: ${iterations} attempts (estimates).`);
     } catch (error) {
       showError(errorText(error));
@@ -1063,6 +1066,28 @@ function App() {
     );
   }
 
+  function exportReport() {
+    if (project === null || simResult === null || runSourceId === null) return;
+    const report = buildReport({
+      project,
+      sourceId: runSourceId,
+      simulation: simResult,
+      exact: exactResult,
+      assertions: assertResults,
+    });
+    const blob = new Blob([JSON.stringify(report, null, 2) + "\n"], {
+      type: "application/json",
+    });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `lootloop-report-${runSourceId}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    showInfo("Simulation report exported.");
+  }
+
   function renderSimulate() {
     if (project === null) return null;
     const percent = (v: number | null) => (v === null ? "unsupported" : `${(v * 100).toFixed(1)}%`);
@@ -1123,6 +1148,9 @@ function App() {
             {runLabel !== null && (
               <p className="muted">Source: {runLabel} (snapshot at run time)</p>
             )}
+            <button type="button" onClick={exportReport}>
+              Export report JSON
+            </button>
             <h3>Outcomes</h3>
             <ul className="list">
               {simResult.outcomes.map((o) => (
