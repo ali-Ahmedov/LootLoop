@@ -111,11 +111,11 @@ pub struct SourceDef {
     pub min: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<FormulaOrValue>,
-    #[serde(default, alias = "count")]
+    #[serde(default, alias = "count", skip_serializing_if = "Option::is_none")]
     pub dice_count: Option<FormulaOrValue>,
-    #[serde(default, alias = "sides")]
+    #[serde(default, alias = "sides", skip_serializing_if = "Option::is_none")]
     pub dice_sides: Option<FormulaOrValue>,
-    #[serde(default, alias = "modifier")]
+    #[serde(default, alias = "modifier", skip_serializing_if = "Option::is_none")]
     pub dice_modifier: Option<FormulaOrValue>,
     #[serde(default)]
     pub keep_mode: KeepMode,
