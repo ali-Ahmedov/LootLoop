@@ -213,12 +213,67 @@ fn as_int(value: f64, source_id: &str, name: &str) -> Result<i64> {
     Ok(value as i64)
 }
 
+fn condition_references(condition: &str, names: &[&str]) -> bool {
+    condition
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|token| names.contains(&token))
+}
+
+fn validate_source_fields(source: &SourceDef) -> Result<()> {
+    match source.kind {
+        SourceKind::Chance => {
+            required(&source.probability, &source.id, "probability")?;
+        }
+        SourceKind::IntegerRange | SourceKind::DecimalRange => {
+            let min = required(&source.min, &source.id, "min")?;
+            let max = required(&source.max, &source.id, "max")?;
+            if let (FormulaOrValue::Literal(lo), FormulaOrValue::Literal(hi)) = (min, max)
+                && lo > hi
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("range min {lo} greater than max {hi}"),
+                ));
+            }
+        }
+        SourceKind::Dice => {
+            required(&source.dice_count, &source.id, "dice_count")?;
+            required(&source.dice_sides, &source.id, "dice_sides")?;
+            let needs_target = source.outcomes.iter().any(|o| {
+                o.condition.as_deref().is_some_and(|c| {
+                    condition_references(c, &["success", "critical_success", "critical_failure"])
+                })
+            });
+            if needs_target && source.target.is_none() {
+                return Err(validation(
+                    &source.id,
+                    "outcomes reference success but dice source has no target".to_string(),
+                ));
+            }
+        }
+        SourceKind::WeightedSingle
+        | SourceKind::IndependentRolls
+        | SourceKind::MultipleWeighted => {
+            for outcome in &source.outcomes {
+                if outcome.enabled && outcome.item_id.is_none() {
+                    return Err(validation(
+                        &source.id,
+                        format!("table outcome {} missing item_id", outcome.id),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
     let mut ids = std::collections::HashSet::new();
     for source in sources {
         if !ids.insert(source.id.clone()) {
             return Err(validation(&source.id, "duplicate source id".to_string()));
         }
+        validate_source_fields(source)?;
     }
     fn visit(id: &str, by_id: &HashMap<&str, &SourceDef>, stack: &mut Vec<String>) -> Result<()> {
         if stack.iter().any(|s| s == id) {
@@ -1182,6 +1237,54 @@ mod tests {
         };
         let p = exact_source_success_probability(&[dice], "check", &defs, &ctx).unwrap();
         assert!((p - 0.45).abs() < 1e-12, "p {p}");
+    }
+
+    #[test]
+    fn validate_sources_checks_required_fields() {
+        let mut missing_p = SourceDef {
+            id: "c".to_string(),
+            kind: SourceKind::Chance,
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[missing_p.clone()]).is_err());
+        missing_p.probability = Some(FormulaOrValue::literal(0.5));
+        validate_sources(&[missing_p]).unwrap();
+
+        let bad_range = SourceDef {
+            id: "r".to_string(),
+            kind: SourceKind::IntegerRange,
+            min: Some(FormulaOrValue::literal(20.0)),
+            max: Some(FormulaOrValue::literal(10.0)),
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[bad_range]).is_err());
+
+        let dice_no_target = SourceDef {
+            id: "d".to_string(),
+            kind: SourceKind::Dice,
+            dice_count: Some(FormulaOrValue::literal(1.0)),
+            dice_sides: Some(FormulaOrValue::literal(20.0)),
+            outcomes: vec![OutcomeDef {
+                id: "s".to_string(),
+                enabled: true,
+                condition: Some("success".to_string()),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[dice_no_target]).is_err());
+
+        let table_no_item = SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[table_no_item]).is_err());
     }
 
     #[test]

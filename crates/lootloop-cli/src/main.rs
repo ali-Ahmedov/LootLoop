@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli --help";
 
 #[derive(Debug, PartialEq)]
 enum Command {
@@ -28,6 +28,9 @@ enum Command {
         path: String,
         scenario: Option<String>,
     },
+    Validate {
+        path: String,
+    },
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -36,12 +39,18 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     };
     match first.as_str() {
         "--help" | "-h" | "help" => return Ok(Command::Help),
-        "run" | "exact" => {}
+        "run" | "exact" | "validate" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
         return Err(format!("missing project file for {}", first));
     };
+    if first == "validate" {
+        if args.len() != 2 {
+            return Err("validate takes only a project file".to_string());
+        }
+        return Ok(Command::Validate { path: path.clone() });
+    }
     let mut scenario = None;
     let mut seed = DEFAULT_SEED;
     let mut i = 2;
@@ -182,6 +191,51 @@ fn exact_command(path: &str, scenario_id: &Option<String>) -> Result<String, (u8
     .to_string())
 }
 
+fn validate_command(path: &str) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    lootloop_api::validate_sources(&project.sources)
+        .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    let ctx = EvalContext::new(
+        project.variables.clone(),
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+    );
+    ctx.validate()
+        .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+    for scenario in &project.scenarios {
+        if !project.sources.iter().any(|s| s.id == scenario.source_id) {
+            return Err((
+                EXIT_VALIDATION,
+                format!(
+                    "scenario {} references unknown source {}",
+                    scenario.id, scenario.source_id
+                ),
+            ));
+        }
+        if let Some(profile_id) = &scenario.profile_id
+            && !project.profiles.iter().any(|p| &p.id == profile_id)
+        {
+            return Err((
+                EXIT_VALIDATION,
+                format!(
+                    "scenario {} references unknown profile {profile_id}",
+                    scenario.id
+                ),
+            ));
+        }
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "validate",
+        "project": project.id,
+        "sources": project.sources.len(),
+        "scenarios": project.scenarios.len(),
+        "variables": project.variables.len(),
+    })
+    .to_string())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match parse_args(&args) {
@@ -202,6 +256,7 @@ fn main() -> ExitCode {
             seed,
         } => run_command(path, scenario, *seed),
         Command::Exact { path, scenario } => exact_command(path, scenario),
+        Command::Validate { path } => validate_command(path),
     };
     match outcome {
         Ok(json) => {
@@ -255,6 +310,24 @@ mod tests {
             "proj.json".to_string(),
             "--seed".to_string(),
             "7".to_string(),
+        ];
+        assert!(parse_args(&args).is_err());
+    }
+
+    #[test]
+    fn parse_validate_command() {
+        let args = vec!["validate".to_string(), "proj.json".to_string()];
+        assert_eq!(
+            parse_args(&args).unwrap(),
+            Command::Validate {
+                path: "proj.json".to_string()
+            }
+        );
+        let args = vec![
+            "validate".to_string(),
+            "proj.json".to_string(),
+            "--seed".to_string(),
+            "1".to_string(),
         ];
         assert!(parse_args(&args).is_err());
     }
