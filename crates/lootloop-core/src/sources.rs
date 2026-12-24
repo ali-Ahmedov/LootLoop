@@ -215,6 +215,36 @@ fn as_int(value: f64, source_id: &str, name: &str) -> Result<i64> {
     Ok(value as i64)
 }
 
+const ROLL_NAMES: &[&str] = &[
+    "roll_value",
+    "roll_kept",
+    "success",
+    "critical_success",
+    "critical_failure",
+    "selected_outcome",
+];
+
+fn check_roll_references(
+    source: &SourceDef,
+    text: &str,
+    allowed: &[&str],
+    context: &str,
+) -> Result<()> {
+    let ast = crate::formula::parse(text)
+        .map_err(|e| validation(&source.id, format!("{context} formula: {e}")))?;
+    let mut referenced = Vec::new();
+    crate::formula::collect_variables(&ast, &mut referenced);
+    for name in &referenced {
+        if ROLL_NAMES.contains(&name.as_str()) && !allowed.contains(&name.as_str()) {
+            return Err(validation(
+                &source.id,
+                format!("{context} references {name}, which is not available for this source kind"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn condition_references(condition: &str, names: &[&str]) -> bool {
     condition
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -302,6 +332,51 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                     outcome.id
                 ),
             ));
+        }
+    }
+    if let Some(condition) = &source.condition {
+        check_roll_references(source, condition, &[], "source condition")?;
+    }
+    let allowed_roll_names: &[&str] = match source.kind {
+        SourceKind::Chance => &["success"],
+        SourceKind::IntegerRange | SourceKind::DecimalRange => &["roll_value", "success"],
+        SourceKind::Dice => {
+            if source.target.is_some() {
+                &[
+                    "roll_value",
+                    "success",
+                    "critical_success",
+                    "critical_failure",
+                ]
+            } else {
+                &["roll_value"]
+            }
+        }
+        SourceKind::WeightedSingle
+        | SourceKind::IndependentRolls
+        | SourceKind::MultipleWeighted => &["success", "selected_outcome"],
+    };
+    for outcome in &source.outcomes {
+        if let Some(condition) = &outcome.condition {
+            check_roll_references(source, condition, allowed_roll_names, "outcome condition")?;
+        }
+        for effect in &outcome.effects {
+            let fields: Vec<&FormulaOrValue> = match effect {
+                Effect::Add { value, .. }
+                | Effect::Subtract { value, .. }
+                | Effect::Multiply { value, .. }
+                | Effect::Set { value, .. } => vec![value],
+                Effect::GrantItem { quantity, .. } => match quantity {
+                    GrantQuantity::Amount(field) => vec![field],
+                    GrantQuantity::Range { min, max } => vec![min, max],
+                },
+                Effect::TriggerSource { .. } => Vec::new(),
+            };
+            for field in fields {
+                if let FormulaOrValue::Formula(text) = field {
+                    check_roll_references(source, text, allowed_roll_names, "effect")?;
+                }
+            }
         }
     }
     Ok(())
@@ -1807,6 +1882,57 @@ mod tests {
             exact_expected_attempts_chance(&zero, "slime", &defs, &ctx),
             Err(CoreError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn validate_sources_checks_roll_references_per_kind() {
+        let mut chance = SourceDef {
+            id: "c".to_string(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(0.5)),
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                condition: Some("roll_value > 0".to_string()),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[chance.clone()]).is_err());
+        chance.outcomes[0].condition = Some("success".to_string());
+        validate_sources(&[chance]).unwrap();
+
+        let mut table = SourceDef {
+            id: "t".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::literal(1.0)),
+                effects: vec![Effect::Add {
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::formula("roll_value"),
+                }],
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(std::slice::from_ref(&table)).is_err());
+        table.outcomes[0].effects.clear();
+        validate_sources(&[table]).unwrap();
+
+        let mut gated = SourceDef {
+            id: "g".to_string(),
+            kind: SourceKind::IntegerRange,
+            condition: Some("roll_value > 3".to_string()),
+            min: Some(FormulaOrValue::literal(1.0)),
+            max: Some(FormulaOrValue::literal(6.0)),
+            ..SourceDef::default()
+        };
+        assert!(validate_sources(&[gated.clone()]).is_err());
+        gated.condition = None;
+        validate_sources(&[gated]).unwrap();
     }
 
     #[test]
