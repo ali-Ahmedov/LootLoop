@@ -59,7 +59,8 @@ pub use simulation::{
 };
 pub use sources::{
     AttemptOutcome, Effect, GrantQuantity, KeepDef, OutcomeDef, SourceDef, SourceKind,
-    attempt_source, exact_source_success_probability, validate_sources,
+    attempt_source, exact_source_success_probability, exact_table_item_probability,
+    validate_sources,
 };
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;

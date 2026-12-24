@@ -18,8 +18,8 @@ pub use lootloop_core::{
     SourceDef, SourceKind, StateUpdate, StopCondition, SweepRow, SweepSpec, UpdateTrigger, VarKind,
     VarRole, VariableDef, attempt_source, attempts_to_first, check_mean, check_percentile,
     check_statistic, curves_map, exact_source_success_probability, exact_success_probability,
-    merged_inputs, percentile, roll_chance, roll_decimal_range, roll_dice, roll_integer_range,
-    run_scenario, run_sweep, sample_mean, validate_sources,
+    exact_table_item_probability, merged_inputs, percentile, roll_chance, roll_decimal_range,
+    roll_dice, roll_integer_range, run_scenario, run_sweep, sample_mean, validate_sources,
 };
 pub use model_v2::parse_project_v2;
 pub use simulation::{

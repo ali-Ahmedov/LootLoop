@@ -509,6 +509,49 @@ pub fn exact_source_success_probability(
     }
 }
 
+pub fn exact_table_item_probability(
+    sources: &[SourceDef],
+    entry_id: &str,
+    item_id: &str,
+    defs: &[VariableDef],
+    ctx: &EvalContext,
+) -> Result<f64> {
+    let source = sources
+        .iter()
+        .find(|s| s.id == entry_id)
+        .ok_or_else(|| validation(entry_id, "unknown source".to_string()))?;
+    match source.kind {
+        SourceKind::WeightedSingle
+        | SourceKind::IndependentRolls
+        | SourceKind::MultipleWeighted => {}
+        _ => {
+            return Err(validation(
+                entry_id,
+                "exact item probability requires a table source kind".to_string(),
+            ));
+        }
+    }
+    for outcome in &source.outcomes {
+        if !outcome.enabled {
+            continue;
+        }
+        for field in [&outcome.weight, &outcome.probability] {
+            if let Some(field) = field
+                && field_reads_state(field, defs)
+            {
+                return Err(unsupported_exact(
+                    entry_id,
+                    "outcome weight/probability reads state",
+                ));
+            }
+        }
+    }
+    let empty_state: HashMap<String, Value> = HashMap::new();
+    let empty_roll: HashMap<String, Value> = HashMap::new();
+    let table = build_reward_table(source, ctx, &empty_state, &empty_roll, entry_id)?;
+    crate::exact::item_probability(&table, item_id).map_err(|e| validation(entry_id, e.to_string()))
+}
+
 fn build_reward_table(
     source: &SourceDef,
     ctx: &EvalContext,
@@ -1385,6 +1428,35 @@ mod tests {
                 .unwrap(),
             0.0
         );
+    }
+
+    #[test]
+    fn exact_table_item_probability_matches_loot_case() {
+        fn table_outcome(id: &str, item: &str, weight: f64) -> OutcomeDef {
+            OutcomeDef {
+                id: id.to_string(),
+                enabled: true,
+                item_id: Some(item.to_string()),
+                weight: Some(FormulaOrValue::literal(weight)),
+                ..OutcomeDef::default()
+            }
+        }
+        let sources = vec![SourceDef {
+            id: "boss-table".to_string(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![
+                table_outcome("sword-drop", "sword", 1.0),
+                table_outcome("shield-drop", "shield", 2.0),
+                table_outcome("potion-drop", "potion", 9.0),
+                table_outcome("gold-drop", "gold-coin", 88.0),
+            ],
+            ..SourceDef::default()
+        }];
+        let defs: Vec<VariableDef> = vec![];
+        let ctx = ctx_with(defs.clone());
+        let p = exact_table_item_probability(&sources, "boss-table", "sword", &defs, &ctx).unwrap();
+        assert!((p - 0.01).abs() < 1e-12, "p {p}");
+        assert!(exact_table_item_probability(&sources, "boss-table", "nope", &defs, &ctx).is_err());
     }
 
     #[test]

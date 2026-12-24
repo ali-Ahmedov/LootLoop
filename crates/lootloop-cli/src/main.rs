@@ -14,7 +14,7 @@ const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli schema\n  lootloop-cli --help";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -29,6 +29,7 @@ enum Command {
     Exact {
         path: String,
         scenario: Option<String>,
+        item: Option<String>,
     },
     Validate {
         path: String,
@@ -69,6 +70,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     let mut scenario = None;
     let mut seed = DEFAULT_SEED;
+    let mut item: Option<String> = None;
     let mut sweep_variable: Option<String> = None;
     let mut sweep_values: Option<Vec<f64>> = None;
     let mut i = 2;
@@ -79,6 +81,13 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                     return Err("--scenario requires a value".to_string());
                 };
                 scenario = Some(value.clone());
+                i += 2;
+            }
+            "--item" if first == "exact" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--item requires a value".to_string());
+                };
+                item = Some(value.clone());
                 i += 2;
             }
             "--var" if first == "sweep" => {
@@ -143,6 +152,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         Ok(Command::Exact {
             path: path.clone(),
             scenario,
+            item,
         })
     }
 }
@@ -222,13 +232,39 @@ fn run_command(
     .to_string())
 }
 
-fn exact_command(path: &str, scenario_id: &Option<String>) -> Result<String, (u8, String)> {
+fn exact_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    item: &Option<String>,
+) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let inputs = merged_inputs(&scenario, &project.profiles)
         .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves);
+    if let Some(item_id) = item {
+        let probability = lootloop_api::exact_table_item_probability(
+            &project.sources,
+            &scenario.source_id,
+            item_id,
+            &project.variables,
+            &ctx,
+        )
+        .map_err(|e| match e {
+            lootloop_core::CoreError::Unsupported(m) => (EXIT_UNSUPPORTED, m),
+            other => (EXIT_RUNTIME, other.to_string()),
+        })?;
+        return Ok(serde_json::json!({
+            "ok": true,
+            "command": "exact",
+            "scenario": scenario.id,
+            "source": scenario.source_id,
+            "item": item_id,
+            "exact_item_probability": probability,
+        })
+        .to_string());
+    }
     let probability = exact_source_success_probability(
         &project.sources,
         &scenario.source_id,
@@ -360,7 +396,11 @@ fn main() -> ExitCode {
             scenario,
             seed,
         } => run_command(path, scenario, *seed),
-        Command::Exact { path, scenario } => exact_command(path, scenario),
+        Command::Exact {
+            path,
+            scenario,
+            item,
+        } => exact_command(path, scenario, item),
         Command::Validate { path } => validate_command(path),
         Command::Sweep {
             path,
