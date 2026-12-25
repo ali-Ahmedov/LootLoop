@@ -12,9 +12,17 @@ use crate::variables::{EvalContext, FormulaOrValue, UpdateTrigger, VarRole, Vari
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StopCondition {
-    Attempts { count: u64 },
-    LevelReached { variable: String, value: f64 },
-    ItemObtained { item: String, quantity: f64 },
+    Attempts {
+        count: FormulaOrValue,
+    },
+    LevelReached {
+        variable: String,
+        value: FormulaOrValue,
+    },
+    ItemObtained {
+        item: String,
+        quantity: FormulaOrValue,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -30,9 +38,9 @@ pub struct ScenarioDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hours: Option<f64>,
+    pub hours: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attempts_per_hour: Option<f64>,
+    pub attempts_per_hour: Option<FormulaOrValue>,
     #[serde(default)]
     pub stop_conditions: Vec<StopCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,22 +162,22 @@ fn run_scenario_inner(
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
     validate_effect_targets(defs, sources, &scenario.id)?;
 
-    let mut duration: Option<u64> = None;
-    if let Some(field) = &scenario.attempts {
-        let value = match field {
-            FormulaOrValue::Literal(v) => *v,
+    let resolve_num = |field: &FormulaOrValue, name: &str| -> Result<f64> {
+        match field {
+            FormulaOrValue::Literal(v) => Ok(*v),
             FormulaOrValue::Formula(text) => {
                 let evaluated = ctx
                     .eval_dynamic(text, &HashMap::new(), &HashMap::new())
                     .map_err(|e| validation(&scenario.id, e.to_string()))?;
                 evaluated.as_num().ok_or_else(|| {
-                    validation(
-                        &scenario.id,
-                        "attempts formula did not evaluate to a number".to_string(),
-                    )
-                })?
+                    validation(&scenario.id, format!("{name} did not evaluate to a number"))
+                })
             }
-        };
+        }
+    };
+    let mut duration: Option<u64> = None;
+    if let Some(field) = &scenario.attempts {
+        let value = resolve_num(field, "attempts")?;
         if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > u64::MAX as f64 {
             return Err(validation(
                 &scenario.id,
@@ -178,8 +186,9 @@ fn run_scenario_inner(
         }
         duration = Some(value as u64);
     }
-    if let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour) {
-        let product = hours * attempts_per_hour;
+    if let (Some(hours), Some(attempts_per_hour)) = (&scenario.hours, &scenario.attempts_per_hour) {
+        let product =
+            resolve_num(hours, "hours")? * resolve_num(attempts_per_hour, "attempts_per_hour")?;
         if !product.is_finite() || product < 0.0 || product.fract() != 0.0 {
             return Err(validation(
                 &scenario.id,
@@ -194,9 +203,18 @@ fn run_scenario_inner(
     }
     for stop in &scenario.stop_conditions {
         if let StopCondition::Attempts { count } = stop {
+            let value = resolve_num(count, "stop attempts count")?;
+            if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > u64::MAX as f64
+            {
+                return Err(validation(
+                    &scenario.id,
+                    format!("stop attempts count {value} is not a non-negative integer"),
+                ));
+            }
+            let count = value as u64;
             duration = Some(match duration {
-                Some(d) => d.min(*count),
-                None => *count,
+                Some(d) => d.min(count),
+                None => count,
             });
         }
     }
@@ -335,16 +353,33 @@ fn run_scenario_inner(
 
         let mut stop: Option<String> = None;
         for condition in &scenario.stop_conditions {
+            let resolve_stop = |field: &FormulaOrValue| -> Result<f64> {
+                match field {
+                    FormulaOrValue::Literal(v) => Ok(*v),
+                    FormulaOrValue::Formula(text) => {
+                        let evaluated = ctx
+                            .eval_dynamic(text, &state, &empty_roll)
+                            .map_err(|e| validation(&scenario.id, e.to_string()))?;
+                        evaluated.as_num().ok_or_else(|| {
+                            validation(
+                                &scenario.id,
+                                "stop threshold did not evaluate to a number".to_string(),
+                            )
+                        })
+                    }
+                }
+            };
             let hit = match condition {
-                StopCondition::Attempts { count } => attempts_done >= *count,
+                StopCondition::Attempts { count } => attempts_done >= resolve_stop(count)? as u64,
                 StopCondition::LevelReached { variable, value } => {
                     let current = ctx
                         .eval_dynamic(variable, &state, &empty_roll)
                         .map_err(|e| validation(&scenario.id, e.to_string()))?;
-                    current.as_num().is_some_and(|c| c >= *value)
+                    let threshold = resolve_stop(value)?;
+                    current.as_num().is_some_and(|c| c >= threshold)
                 }
                 StopCondition::ItemObtained { item, quantity } => {
-                    grants_total.get(item).copied().unwrap_or(0.0) >= *quantity
+                    grants_total.get(item).copied().unwrap_or(0.0) >= resolve_stop(quantity)?
                 }
             };
             if hit {
@@ -608,7 +643,7 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![StopCondition::ItemObtained {
                 item: "gem".to_string(),
-                quantity: 1.0,
+                quantity: FormulaOrValue::literal(1.0),
             }],
         };
         for seed in [1u64, 2, 3, 99] {
@@ -661,7 +696,7 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![StopCondition::LevelReached {
                 variable: "xp".to_string(),
-                value: 100.0,
+                value: FormulaOrValue::literal(100.0),
             }],
         };
         let mut rng = SeededRng::new(1);
@@ -943,8 +978,8 @@ mod tests {
             inputs: HashMap::new(),
             track_variable: None,
             attempts: Some(FormulaOrValue::literal(100.0)),
-            hours: Some(1.0),
-            attempts_per_hour: Some(10.0),
+            hours: Some(FormulaOrValue::literal(1.0)),
+            attempts_per_hour: Some(FormulaOrValue::literal(10.0)),
             stop_conditions: vec![],
         };
         let mut rng = SeededRng::new(1);
@@ -1024,7 +1059,7 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![StopCondition::LevelReached {
                 variable: "xp_double".to_string(),
-                value: 100.0,
+                value: FormulaOrValue::literal(100.0),
             }],
         };
         let mut rng = SeededRng::new(1);
@@ -1199,8 +1234,8 @@ mod tests {
             inputs: HashMap::new(),
             track_variable: None,
             attempts: None,
-            hours: Some(2.5),
-            attempts_per_hour: Some(100.0),
+            hours: Some(FormulaOrValue::literal(2.5)),
+            attempts_per_hour: Some(FormulaOrValue::literal(100.0)),
             stop_conditions: vec![],
         };
         let mut rng = SeededRng::new(1);
@@ -1216,8 +1251,8 @@ mod tests {
         assert_eq!(result.attempts_done, 250);
 
         let fractional = ScenarioDef {
-            hours: Some(0.5),
-            attempts_per_hour: Some(3.0),
+            hours: Some(FormulaOrValue::literal(0.5)),
+            attempts_per_hour: Some(FormulaOrValue::literal(3.0)),
             ..scenario.clone()
         };
         let mut rng = SeededRng::new(1);

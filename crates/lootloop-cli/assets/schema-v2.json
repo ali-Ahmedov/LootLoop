@@ -238,8 +238,8 @@
         "profile_id": { "type": "string" },
         "inputs": { "type": "object", "additionalProperties": true },
         "attempts": { "$ref": "#/$defs/formulaOrValue" },
-        "hours": { "type": "number" },
-        "attempts_per_hour": { "type": "number" },
+        "hours": { "$ref": "#/$defs/formulaOrValue" },
+        "attempts_per_hour": { "$ref": "#/$defs/formulaOrValue" },
         "track_variable": { "type": "string" },
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } }
       }
@@ -269,11 +269,11 @@
       ],
       "properties": {
         "kind": { "enum": ["attempts", "level_reached", "item_obtained"] },
-        "count": { "type": "integer", "minimum": 0 },
+        "count": { "$ref": "#/$defs/formulaOrValue" },
         "variable": { "type": "string" },
-        "value": { "type": "number" },
+        "value": { "$ref": "#/$defs/formulaOrValue" },
         "item": { "type": "string" },
-        "quantity": { "type": "number" }
+        "quantity": { "$ref": "#/$defs/formulaOrValue" }
       }
     }
   }
