@@ -483,10 +483,10 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
     lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
-    for scenario in &project.scenarios {
+    for (i, scenario) in project.scenarios.iter().enumerate() {
         if !project.sources.iter().any(|s| s.id == scenario.source_id) {
             return Err(CoreError::Validation(format!(
-                "scenario {} references unknown source {}",
+                "project.scenarios[{i}].source_id: scenario {} references unknown source {}",
                 scenario.id, scenario.source_id
             )));
         }
@@ -494,16 +494,16 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
             && !project.profiles.iter().any(|p| &p.id == profile_id)
         {
             return Err(CoreError::Validation(format!(
-                "scenario {} references unknown profile {profile_id}",
+                "project.scenarios[{i}].profile_id: scenario {} references unknown profile {profile_id}",
                 scenario.id
             )));
         }
     }
     let mut seen_assertions: Vec<&str> = Vec::new();
-    for assertion in &project.assertions {
+    for (i, assertion) in project.assertions.iter().enumerate() {
         if seen_assertions.contains(&assertion.id.as_str()) {
             return Err(CoreError::Validation(format!(
-                "duplicate assertion id {}",
+                "project.assertions[{i}].id: duplicate assertion id {}",
                 assertion.id
             )));
         }
@@ -514,25 +514,25 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
             .any(|s| s.id == assertion.scenario_id)
         {
             return Err(CoreError::Validation(format!(
-                "assertion {} references unknown scenario {}",
+                "project.assertions[{i}].scenario_id: assertion {} references unknown scenario {}",
                 assertion.id, assertion.scenario_id
             )));
         }
         if !project.variables.iter().any(|v| v.id == assertion.variable) {
             return Err(CoreError::Validation(format!(
-                "assertion {} references unknown variable {}",
+                "project.assertions[{i}].variable: assertion {} references unknown variable {}",
                 assertion.id, assertion.variable
             )));
         }
         if !matches!(assertion.stat.as_str(), "percentile" | "mean") {
             return Err(CoreError::Validation(format!(
-                "assertion {} has invalid stat {}",
+                "project.assertions[{i}].stat: assertion {} has invalid stat {}",
                 assertion.id, assertion.stat
             )));
         }
         if !matches!(assertion.op.as_str(), "at-least" | "at-most" | "near") {
             return Err(CoreError::Validation(format!(
-                "assertion {} has invalid op {}",
+                "project.assertions[{i}].op: assertion {} has invalid op {}",
                 assertion.id, assertion.op
             )));
         }
@@ -540,7 +540,7 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
             && !(0.0..=100.0).contains(&p)
         {
             return Err(CoreError::Validation(format!(
-                "assertion {} percentile {p} outside 0..100",
+                "project.assertions[{i}].percentile: assertion {} percentile {p} outside 0..100",
                 assertion.id
             )));
         }
@@ -548,13 +548,13 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
             && !(t.is_finite() && t >= 0.0)
         {
             return Err(CoreError::Validation(format!(
-                "assertion {} tolerance {t} must be a non-negative finite number",
+                "project.assertions[{i}].tolerance: assertion {} tolerance {t} must be a non-negative finite number",
                 assertion.id
             )));
         }
         if !assertion.expected.is_finite() {
             return Err(CoreError::Validation(format!(
-                "assertion {} expected must be finite",
+                "project.assertions[{i}].expected: assertion {} expected must be finite",
                 assertion.id
             )));
         }
@@ -1026,6 +1026,20 @@ mod tests {
         let mut dup = good.clone();
         dup.assertions.push(dup.assertions[0].clone());
         assert!(validate_project_v2(&dup).is_err());
+        let mut bad_path = good.clone();
+        bad_path.assertions[0].variable = "nope".to_string();
+        let err = validate_project_v2(&bad_path).unwrap_err().to_string();
+        assert!(
+            err.contains("project.assertions[0].variable"),
+            "error names the field path: {err}"
+        );
+        let mut bad_scenario = good.clone();
+        bad_scenario.scenarios[0].source_id = "nope".to_string();
+        let err = validate_project_v2(&bad_scenario).unwrap_err().to_string();
+        assert!(
+            err.contains("project.scenarios[0].source_id"),
+            "error names the field path: {err}"
+        );
     }
 
     #[test]
