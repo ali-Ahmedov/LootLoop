@@ -499,6 +499,66 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
             )));
         }
     }
+    let mut seen_assertions: Vec<&str> = Vec::new();
+    for assertion in &project.assertions {
+        if seen_assertions.contains(&assertion.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "duplicate assertion id {}",
+                assertion.id
+            )));
+        }
+        seen_assertions.push(&assertion.id);
+        if !project
+            .scenarios
+            .iter()
+            .any(|s| s.id == assertion.scenario_id)
+        {
+            return Err(CoreError::Validation(format!(
+                "assertion {} references unknown scenario {}",
+                assertion.id, assertion.scenario_id
+            )));
+        }
+        if !project.variables.iter().any(|v| v.id == assertion.variable) {
+            return Err(CoreError::Validation(format!(
+                "assertion {} references unknown variable {}",
+                assertion.id, assertion.variable
+            )));
+        }
+        if !matches!(assertion.stat.as_str(), "percentile" | "mean") {
+            return Err(CoreError::Validation(format!(
+                "assertion {} has invalid stat {}",
+                assertion.id, assertion.stat
+            )));
+        }
+        if !matches!(assertion.op.as_str(), "at-least" | "at-most" | "near") {
+            return Err(CoreError::Validation(format!(
+                "assertion {} has invalid op {}",
+                assertion.id, assertion.op
+            )));
+        }
+        if let Some(p) = assertion.percentile
+            && !(0.0..=100.0).contains(&p)
+        {
+            return Err(CoreError::Validation(format!(
+                "assertion {} percentile {p} outside 0..100",
+                assertion.id
+            )));
+        }
+        if let Some(t) = assertion.tolerance
+            && !(t.is_finite() && t >= 0.0)
+        {
+            return Err(CoreError::Validation(format!(
+                "assertion {} tolerance {t} must be a non-negative finite number",
+                assertion.id
+            )));
+        }
+        if !assertion.expected.is_finite() {
+            return Err(CoreError::Validation(format!(
+                "assertion {} expected must be finite",
+                assertion.id
+            )));
+        }
+    }
     Ok(serde_json::json!({
         "ok": true,
         "command": "validate",
@@ -506,6 +566,7 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
         "sources": project.sources.len(),
         "scenarios": project.scenarios.len(),
         "variables": project.variables.len(),
+        "assertions": project.assertions.len(),
     }))
 }
 
@@ -940,6 +1001,31 @@ mod tests {
                 "{label}: {rows:?}"
             );
         }
+    }
+
+    #[test]
+    fn validate_rejects_bad_preset_assertions() {
+        let good = parse_project_v2(RPG_PRESET).unwrap();
+        assert!(validate_project_v2(&good).is_ok());
+        for mutate in [
+            |a: &mut lootloop_core::PresetAssertion| a.scenario_id = "nope".to_string(),
+            |a: &mut lootloop_core::PresetAssertion| a.variable = "nope".to_string(),
+            |a: &mut lootloop_core::PresetAssertion| a.op = "equals".to_string(),
+            |a: &mut lootloop_core::PresetAssertion| a.stat = "median".to_string(),
+            |a: &mut lootloop_core::PresetAssertion| a.percentile = Some(101.0),
+            |a: &mut lootloop_core::PresetAssertion| a.tolerance = Some(-1.0),
+        ] {
+            let mut bad = good.clone();
+            mutate(&mut bad.assertions[0]);
+            assert!(
+                validate_project_v2(&bad).is_err(),
+                "bad assertion accepted: {:?}",
+                bad.assertions[0]
+            );
+        }
+        let mut dup = good.clone();
+        dup.assertions.push(dup.assertions[0].clone());
+        assert!(validate_project_v2(&dup).is_err());
     }
 
     #[test]
