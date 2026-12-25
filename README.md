@@ -89,3 +89,5 @@ for vulnerability reporting and details.
 - `CHANGELOG.md` — what changed per version
 - `SECURITY.md` — security and privacy posture
 - `docs/RELEASE.md` — maintainer release checklist (build, checksums, tag)
+- `docs/API.md` — v2 project format field reference (see also
+  `lootloop-cli schema` for the machine-readable JSON schema)

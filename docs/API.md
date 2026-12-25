@@ -1,0 +1,151 @@
+# LootLoop v2 project format — field reference
+
+A v2 project file is a JSON envelope:
+
+```json
+{ "schema_version": 2, "project": { ... } }
+```
+
+The machine-readable schema is printed by `lootloop-cli schema`
+(source: `crates/lootloop-cli/assets/schema-v2.json`). This page lists
+every field. Fields marked formula-or-value accept either a finite
+number literal or a formula string (max 500 chars, nesting depth 32,
+200 AST nodes); booleans and choice strings appear only inside
+formula strings.
+
+## project
+
+| Field | Type | Notes |
+|---|---|---|
+| `id`, `name` | string | required |
+| `items[]` | item | see below |
+| `categories[]` | `{id, name}` | grouping for items |
+| `variables[]` | variable | see below |
+| `curves[]` | curve | lookup tables usable in formulas |
+| `sources[]` | source | what gets rolled |
+| `profiles[]` | `{id, name, inputs}` | reusable input sets |
+| `scenarios[]` | scenario | runnable definitions |
+
+## item
+
+`{id, name, category_id?, properties}`. Each property is exactly one
+of `{literal: value}` or `{formula: "…"}`; formula properties are
+evaluated in the current inputs/state context and may read variables
+(not other properties).
+
+## variable
+
+`{id, name, label, role, kind, default?, formula?, options?,
+updates?, reset_when?, reset_run_start?, min?, max?, unit?}`
+
+- `id` must match `[A-Za-z_][A-Za-z0-9_]*` and not be a reserved word
+  (`if`, `min`, `success`, … — see `RESERVED_NAMES` in core).
+- `role`: `input` (scenario/profile set, may be swept), `derived`
+  (formula only; `default` forbidden), `state` (initial value in
+  `default`, persists across attempts in a run).
+- `kind`: `number` | `boolean` | `choice` (string restricted to
+  `options`; enforced for defaults and for scenario/profile values).
+- `min`/`max`: optional numeric bounds enforced on resolve.
+- `updates` (state only): `[{on: "attempt"|"success"|"failure",
+  effect}]` applied after outcomes; `on: attempt` also fires on
+  skipped attempts.
+- `reset_run_start: true` reapplies the initial value at run start;
+  `reset_when: "formula"` reapplies it at attempt start whenever the
+  formula is true. Roll names are not available in either.
+
+## curve
+
+`{id, points: [{x, y}], interpolation: "step"|"linear"}`. Points must
+have strictly increasing `x`. Referenced in formulas as `curve_id(x)`;
+outside the range the end values are clamped. Step means "last point
+with x ≤ given".
+
+## formula language
+
+Literals: decimal numbers, `true`/`false`, `"choice strings"`.
+Operators: `+ - * / %`, `= != < <= > >=`, `and or not`, unary `-`,
+parentheses. Functions: `if(cond, a, b)` (lazy), `min`, `max`,
+`clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero),
+`abs`, `sqrt`, `pow`, `log` (natural), `exp`, plus curve calls.
+No loops, scripts, IO, or randomness inside formulas. Errors are
+structured: unknown name, circular reference, type mismatch, divide
+by zero, overflow/non-finite, and range violations (probabilities
+outside [0,1] are rejected where consumed).
+
+## source
+
+`{id, name, kind, condition?, probability?, min?, max?, count?,
+sides?, modifier?, dice_count?, dice_sides?, dice_modifier?, keep?,
+keep_mode?, keep_count?, target?, draws?, draws_range?,
+replacement?, outcomes[]}` — numeric fields are formula-or-value.
+
+Kinds: `chance` (`probability`), `integer_range`/`decimal_range`
+(`min`, `max`; integer ranges are inclusive), `dice` (`count`
+1..100, `sides` ≥ 2, `modifier`, `keep: {mode, count}` or
+`keep_mode`/`keep_count`, `target`), and the table kinds
+`weighted_single`, `independent_rolls`, `multiple_weighted`
+(`draws` or `draws_range`, `replacement`).
+
+`condition` (formula, default true) gates the source per attempt;
+a false condition is a skipped attempt (counts toward duration,
+`on: attempt` updates still apply, no roll is consumed).
+
+## outcome
+
+`{id, enabled (default true), condition?, item_id?, weight?,
+probability?, quantity?, effects[]}`
+
+- Table kinds: `item_id` outcomes grant implicitly when selected;
+  `weight` (weighted/multiple) or `probability` (independent,
+  required) per v1 rules; `quantity` is a formula-or-value fixed
+  amount or `{min, max}` formula range.
+- Other kinds: outcomes fire when `condition` matches (default
+  true); all matching outcomes apply.
+
+Read-only roll names in conditions/effect formulas, per kind
+(availability is validated): `roll_value` (dice/range), `success`
+(chance, dice with target, range, table), `critical_success` /
+`critical_failure` (dice with target), `selected_outcome` (table
+kinds). `roll_kept` is not implemented and is rejected.
+
+## effect
+
+Exactly one of:
+
+- `{type: "add"|"subtract"|"multiply"|"set", variable, value}` —
+  target must be a `state` variable.
+- `{type: "grant_item", item, quantity}` — quantity is a
+  formula-or-value amount or `{min, max}` formula range; must be a
+  non-negative integer.
+- `{type: "trigger_source", source}` — nested roll, depth ≤ 8;
+  static trigger cycles are rejected at validation.
+
+## scenario
+
+`{id, name, source_id, profile_id?, inputs?, attempts?, hours?,
+attempts_per_hour?, track_variable?, stop_conditions[]}`
+(`attempts`, `hours`, `attempts_per_hour` are formula-or-value).
+
+Effective duration is the minimum of all present duration fields
+(`hours × attempts_per_hour` must be a non-negative integer).
+Stop conditions end a run early: `{kind: "attempts", count}`,
+`{kind: "level_reached", variable, value}` (≥, derived variables
+resolve on read), `{kind: "item_obtained", item, quantity}`.
+`track_variable` records that variable's numeric value after every
+attempt (the sample series behind report statistics and charts).
+
+## profile
+
+`{id, name, inputs}` — starting input values referenced by
+scenarios; scenario `inputs` override profile inputs, which
+override variable defaults.
+
+## Determinism and exactness
+
+Same v2 file + same seed + same engine major version ⇒ identical
+streams and results on the same platform (transcendental last-bit
+results may vary across libm versions). Exact results are reported
+only when no state variable is read by any formula/mechanic, there
+are no trigger cycles, and dice enumeration stays within
+1,000,000 combinations; otherwise queries return an explicit
+unsupported result — never a simulated number labelled exact.
