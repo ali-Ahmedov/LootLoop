@@ -90,7 +90,7 @@ pub struct OutcomeDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probability: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quantity: Option<crate::model::QuantityRange>,
+    pub quantity: Option<GrantQuantity>,
     #[serde(default)]
     pub effects: Vec<Effect>,
 }
@@ -871,6 +871,16 @@ fn table_for_exact(
                 ));
             }
         }
+        let quantity_fields: Vec<&FormulaOrValue> = match &outcome.quantity {
+            Some(GrantQuantity::Amount(field)) => vec![field],
+            Some(GrantQuantity::Range { min, max }) => vec![min, max],
+            None => Vec::new(),
+        };
+        for field in quantity_fields {
+            if field_reads_state(field, defs) {
+                return Err(unsupported_exact(entry_id, "outcome quantity reads state"));
+            }
+        }
     }
     if let Some(draws) = &source.draws
         && field_reads_state(draws, defs)
@@ -948,12 +958,57 @@ fn build_reward_table(
             Some(field) => Some(eval_num(ctx, state, roll, entry_id, field)?),
             None => None,
         };
+        let quantity = match &outcome.quantity {
+            None => QuantityRange { min: 1, max: 1 },
+            Some(GrantQuantity::Amount(field)) => {
+                let n = as_int(
+                    eval_num(ctx, state, roll, entry_id, field)?,
+                    entry_id,
+                    "quantity",
+                )?;
+                if n < 0 || n > u32::MAX as i64 {
+                    return Err(validation(
+                        entry_id,
+                        format!("outcome {} quantity {n} outside 0..=u32::MAX", outcome.id),
+                    ));
+                }
+                QuantityRange {
+                    min: n as u32,
+                    max: n as u32,
+                }
+            }
+            Some(GrantQuantity::Range { min, max }) => {
+                let lo = as_int(
+                    eval_num(ctx, state, roll, entry_id, min)?,
+                    entry_id,
+                    "quantity min",
+                )?;
+                let hi = as_int(
+                    eval_num(ctx, state, roll, entry_id, max)?,
+                    entry_id,
+                    "quantity max",
+                )?;
+                if lo < 0 || hi < lo || hi > u32::MAX as i64 {
+                    return Err(validation(
+                        entry_id,
+                        format!(
+                            "outcome {} quantity range {lo}..{hi} is invalid",
+                            outcome.id
+                        ),
+                    ));
+                }
+                QuantityRange {
+                    min: lo as u32,
+                    max: hi as u32,
+                }
+            }
+        };
         v1_outcomes.push(V1Outcome {
             id: outcome.id.clone(),
             item_id: item_id.clone(),
             weight,
             probability,
-            quantity: outcome.quantity.unwrap_or(QuantityRange { min: 1, max: 1 }),
+            quantity,
             enabled: true,
         });
     }
@@ -1627,9 +1682,9 @@ mod tests {
                 enabled: true,
                 item_id: Some(item.to_string()),
                 weight: Some(FormulaOrValue::literal(weight)),
-                quantity: Some(crate::model::QuantityRange {
-                    min: quantity.0,
-                    max: quantity.1,
+                quantity: Some(GrantQuantity::Range {
+                    min: FormulaOrValue::literal(f64::from(quantity.0)),
+                    max: FormulaOrValue::literal(f64::from(quantity.1)),
                 }),
                 effects,
                 ..OutcomeDef::default()
@@ -1970,7 +2025,10 @@ mod tests {
             item_id: Some("gem".to_string()),
             weight: Some(FormulaOrValue::literal(1.0)),
             probability: None,
-            quantity: Some(crate::model::QuantityRange { min: 1, max: 1 }),
+            quantity: Some(GrantQuantity::Range {
+                min: FormulaOrValue::literal(1.0),
+                max: FormulaOrValue::literal(1.0),
+            }),
             effects: vec![Effect::TriggerSource {
                 source: "xp-range".to_string(),
             }],
@@ -2146,6 +2204,41 @@ mod tests {
             ..SourceDef::default()
         };
         assert!(validate_sources(&[bad_weight]).is_err());
+    }
+
+    #[test]
+    fn table_outcome_quantity_accepts_formulas() {
+        let sources = vec![SourceDef {
+            id: "t".to_string(),
+            name: String::new(),
+            kind: SourceKind::WeightedSingle,
+            outcomes: vec![OutcomeDef {
+                id: "o".to_string(),
+                enabled: true,
+                item_id: Some("ammo".to_string()),
+                weight: Some(FormulaOrValue::literal(1.0)),
+                quantity: Some(GrantQuantity::Range {
+                    min: FormulaOrValue::formula("1 + level"),
+                    max: FormulaOrValue::formula("1 + level"),
+                }),
+                ..OutcomeDef::default()
+            }],
+            ..SourceDef::default()
+        }];
+        let defs = vec![VariableDef::input(
+            "level",
+            VarKind::Number,
+            Value::Num(2.0),
+        )];
+        let ctx = ctx_with(defs.clone());
+        let mut state = HashMap::new();
+        let mut rng = SeededRng::new(1);
+        let outcome = attempt_source(&sources, "t", &ctx, &mut state, &mut rng).unwrap();
+        assert_eq!(outcome.grants, vec![("ammo".to_string(), 3.0)]);
+        assert_eq!(
+            exact_table_expected_quantity(&sources, "t", "ammo", &defs, &ctx).unwrap(),
+            3.0
+        );
     }
 
     #[test]

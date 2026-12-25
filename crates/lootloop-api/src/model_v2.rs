@@ -368,7 +368,10 @@ pub fn migrate_v1_project_with_report(
                             item_id: Some(outcome.item_id.clone()),
                             weight: Some(FormulaOrValue::literal(outcome.weight)),
                             probability: outcome.probability.map(FormulaOrValue::literal),
-                            quantity: Some(outcome.quantity),
+                            quantity: Some(lootloop_core::GrantQuantity::Range {
+                                min: FormulaOrValue::literal(outcome.quantity.min as f64),
+                                max: FormulaOrValue::literal(outcome.quantity.max as f64),
+                            }),
                             effects: Vec::new(),
                         })
                         .collect(),
