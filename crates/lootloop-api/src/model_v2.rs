@@ -389,7 +389,7 @@ pub fn migrate_v1_project_with_report(
                 id: source.id.clone(),
                 name: source.name.clone(),
                 source_id: source.table_id.clone(),
-                attempts: Some(FormulaOrValue::literal(100 as f64)),
+                attempts: Some(FormulaOrValue::literal(100.0)),
                 ..ScenarioDef::default()
             })
             .collect(),
