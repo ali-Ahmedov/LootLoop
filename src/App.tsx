@@ -1183,7 +1183,8 @@ function App() {
             {v2Report.samples !== null && (
               <p>
                 Tracked value over {v2Report.samples.count} attempts — mean:{" "}
-                {v2Report.samples.mean}, median: {v2Report.samples.p50}
+                {v2Report.samples.mean}, median: {v2Report.samples.p50},
+                stddev: {v2Report.samples.stddev}
               </p>
             )}
             {v2Report.samples !== null &&

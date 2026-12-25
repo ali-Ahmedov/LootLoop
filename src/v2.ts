@@ -39,6 +39,8 @@ function unwrapEnvelope<T>(raw: unknown): T {
 export interface V2Samples {
   count: number;
   mean: number | null;
+  stddev: number | null;
+  stderr_mean: number | null;
   p50: number | null;
   p90: number | null;
   series: number[] | null;
