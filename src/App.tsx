@@ -31,6 +31,7 @@ import {
   V2_PRESET_DESCRIPTIONS,
   V2_PRESET_FILES,
   cancelV2Run,
+  histogramBins,
   runV2Scenario,
   validateV2Project,
   type V2RunReport,
@@ -1212,6 +1213,44 @@ function App() {
                     aria-label="Tracked value over attempts"
                   >
                     <polyline fill="none" stroke="currentColor" points={points} />
+                  </svg>
+                );
+              })()}
+            {v2Report.samples !== null &&
+              v2Report.samples.series !== null &&
+              v2Report.samples.series.length > 1 &&
+              (() => {
+                const bins = histogramBins(v2Report.samples?.series ?? []);
+                if (bins.length === 0) {
+                  return null;
+                }
+                const maxCount = Math.max(...bins.map((bin) => bin.count));
+                const barWidth = 260 / bins.length;
+                return (
+                  <svg
+                    width="260"
+                    height="60"
+                    role="img"
+                    aria-label="Tracked value distribution"
+                  >
+                    {bins.map((bin, i) => {
+                      const height =
+                        maxCount === 0 ? 0 : (bin.count / maxCount) * 45;
+                      return (
+                        <rect
+                          key={i}
+                          x={i * barWidth}
+                          y={50 - height}
+                          width={Math.max(1, barWidth - 1)}
+                          height={height}
+                          fill="currentColor"
+                        >
+                          <title>
+                            {bin.lo} to {bin.hi}: {bin.count}
+                          </title>
+                        </rect>
+                      );
+                    })}
                   </svg>
                 );
               })()}

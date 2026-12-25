@@ -86,6 +86,39 @@ export interface V2MultiReport {
 
 export type V2RunReport = V2ScenarioReport | V2MultiReport;
 
+export interface HistogramBin {
+  lo: number;
+  hi: number;
+  count: number;
+}
+
+export function histogramBins(
+  series: readonly number[],
+  binCount = 10,
+): HistogramBin[] {
+  const values = series.filter((value) => Number.isFinite(value));
+  if (values.length === 0) {
+    return [];
+  }
+  const bins = Math.max(1, Math.floor(binCount));
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  if (min === max) {
+    return [{ lo: min, hi: max, count: values.length }];
+  }
+  const width = (max - min) / bins;
+  const result: HistogramBin[] = Array.from({ length: bins }, (_, i) => ({
+    lo: min + i * width,
+    hi: min + (i + 1) * width,
+    count: 0,
+  }));
+  for (const value of values) {
+    const index = Math.min(bins - 1, Math.floor((value - min) / width));
+    result[index].count += 1;
+  }
+  return result;
+}
+
 export async function cancelV2Run(): Promise<boolean> {
   const raw = await invoke<unknown>("cancel_v2_run_command");
   return unwrapEnvelope<boolean>(raw);
