@@ -22,7 +22,7 @@ pub mod variables;
 
 pub use analysis::{
     AssertionOutcome, Comparison, attempts_to_first, check_mean, check_percentile, check_statistic,
-    mean as sample_mean, percentile,
+    mean as sample_mean, percentile, stddev, stderr_mean,
 };
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,

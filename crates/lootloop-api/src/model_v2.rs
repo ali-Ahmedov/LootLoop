@@ -138,6 +138,8 @@ fn scenario_report_inner(
         serde_json::json!({
             "count": result.samples.len(),
             "mean": sample_mean(&result.samples),
+            "stddev": lootloop_core::stddev(&result.samples),
+            "stderr_mean": lootloop_core::stderr_mean(&result.samples),
             "p50": percentile(&result.samples, 50.0),
             "p90": percentile(&result.samples, 90.0),
             "series": if result.samples.len() <= 10_000 {

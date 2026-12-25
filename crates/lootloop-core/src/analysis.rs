@@ -79,6 +79,28 @@ pub fn attempts_to_first(samples: &[f64], threshold: f64) -> Option<u64> {
         .map(|index| index as u64 + 1)
 }
 
+pub fn stddev(samples: &[f64]) -> Option<f64> {
+    let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.len() < 2 {
+        return None;
+    }
+    let mean_value = finite.iter().sum::<f64>() / finite.len() as f64;
+    let variance = finite
+        .iter()
+        .map(|v| (v - mean_value) * (v - mean_value))
+        .sum::<f64>()
+        / (finite.len() - 1) as f64;
+    Some(variance.sqrt())
+}
+
+pub fn stderr_mean(samples: &[f64]) -> Option<f64> {
+    let finite_count = samples.iter().filter(|v| v.is_finite()).count();
+    if finite_count < 2 {
+        return None;
+    }
+    stddev(samples).map(|sd| sd / (finite_count as f64).sqrt())
+}
+
 pub fn mean(samples: &[f64]) -> Option<f64> {
     let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
@@ -124,6 +146,17 @@ mod tests {
         let empty = check_mean(&[], Comparison::AtLeast, 0.0, 0.0);
         assert!(!empty.passed);
         assert_eq!(empty.observed, None);
+    }
+
+    #[test]
+    fn stddev_and_stderr_known_values() {
+        assert_eq!(stddev(&[10.0]), None);
+        assert_eq!(stddev(&[]), None);
+        let sd = stddev(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
+        assert!((sd - 2.138089935299395f64).abs() < 1e-12, "sd {sd}");
+        let se = stderr_mean(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]).unwrap();
+        assert!((se - sd / (8f64).sqrt()).abs() < 1e-12, "se {se}");
+        assert_eq!(stderr_mean(&[1.0]), None);
     }
 
     #[test]
