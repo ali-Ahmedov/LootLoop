@@ -130,7 +130,15 @@ pub fn run_scenario(
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
 ) -> Result<RunResult> {
-    run_scenario_inner(sources, scenario, defs, profiles, curves, rng, None)
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions::default(),
+    )
 }
 
 pub fn run_scenario_cancellable(
@@ -142,7 +150,24 @@ pub fn run_scenario_cancellable(
     rng: &mut SeededRng,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<RunResult> {
-    run_scenario_inner(sources, scenario, defs, profiles, curves, rng, Some(cancel))
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions {
+            cancel: Some(cancel),
+            initial_state: None,
+        },
+    )
+}
+
+#[derive(Default)]
+struct RunInnerOptions<'a> {
+    cancel: Option<&'a std::sync::atomic::AtomicBool>,
+    initial_state: Option<HashMap<String, Value>>,
 }
 
 fn run_scenario_inner(
@@ -152,8 +177,9 @@ fn run_scenario_inner(
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    options: RunInnerOptions,
 ) -> Result<RunResult> {
+    let cancel = options.cancel;
     let inputs = merged_inputs(scenario, profiles)?;
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
@@ -225,26 +251,32 @@ fn run_scenario_inner(
         ));
     }
 
-    let mut state: HashMap<String, Value> = HashMap::new();
-    for def in defs {
-        if def.role == VarRole::State {
-            let initial = def.default.clone().ok_or_else(|| {
-                validation(
-                    &scenario.id,
-                    format!("state variable {} has no default", def.id),
-                )
-            })?;
-            state.insert(def.id.clone(), initial);
+    let mut state: HashMap<String, Value> = match options.initial_state {
+        Some(initial) => initial,
+        None => {
+            let mut fresh: HashMap<String, Value> = HashMap::new();
+            for def in defs {
+                if def.role == VarRole::State {
+                    let initial = def.default.clone().ok_or_else(|| {
+                        validation(
+                            &scenario.id,
+                            format!("state variable {} has no default", def.id),
+                        )
+                    })?;
+                    fresh.insert(def.id.clone(), initial);
+                }
+            }
+            for def in defs {
+                if def.role == VarRole::State
+                    && def.reset_run_start
+                    && let Some(default) = &def.default
+                {
+                    fresh.insert(def.id.clone(), default.clone());
+                }
+            }
+            fresh
         }
-    }
-    for def in defs {
-        if def.role == VarRole::State
-            && def.reset_run_start
-            && let Some(default) = &def.default
-        {
-            state.insert(def.id.clone(), default.clone());
-        }
-    }
+    };
 
     let empty_roll: HashMap<String, Value> = HashMap::new();
     let mut grants_total: HashMap<String, f64> = HashMap::new();
@@ -484,6 +516,58 @@ fn run_repeated_inner(
             )?,
             None => run_scenario(sources, scenario, defs, profiles, curves.clone(), &mut rng)?,
         };
+        results.push(result);
+    }
+    Ok(results)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityStep {
+    pub source_id: String,
+    pub attempts: u64,
+}
+
+pub fn run_activity_sequence(
+    sources: &[SourceDef],
+    template: &ScenarioDef,
+    steps: &[ActivityStep],
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+) -> Result<Vec<RunResult>> {
+    if steps.is_empty() {
+        return Err(validation(
+            &template.id,
+            "activity sequence must contain at least one step".to_string(),
+        ));
+    }
+    let mut results = Vec::with_capacity(steps.len());
+    let mut carried_state: Option<HashMap<String, Value>> = None;
+    for step in steps {
+        let mut step_scenario = template.clone();
+        step_scenario.source_id = step.source_id.clone();
+        step_scenario.attempts = Some(FormulaOrValue::literal(step.attempts as f64));
+        step_scenario.stop_conditions = Vec::new();
+        let result = run_scenario_inner(
+            sources,
+            &step_scenario,
+            defs,
+            profiles,
+            curves.clone(),
+            rng,
+            RunInnerOptions {
+                cancel: None,
+                initial_state: carried_state.take(),
+            },
+        )?;
+        carried_state = Some(
+            result
+                .final_state
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        );
         results.push(result);
     }
     Ok(results)
@@ -1222,6 +1306,97 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.attempts_done, 30);
+    }
+
+    #[test]
+    fn activity_sequence_carries_state_between_steps() {
+        let mut grind = chance_source(1.0);
+        grind.id = "grind".to_string();
+        grind.outcomes = vec![crate::sources::OutcomeDef {
+            id: "gain".to_string(),
+            enabled: true,
+            condition: None,
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "xp".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let mut spend = chance_source(1.0);
+        spend.id = "spend".to_string();
+        spend.condition = Some("xp >= 50".to_string());
+        spend.outcomes = vec![crate::sources::OutcomeDef {
+            id: "buy".to_string(),
+            enabled: true,
+            condition: None,
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![
+                Effect::Subtract {
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::literal(50.0),
+                },
+                Effect::GrantItem {
+                    item: "gem".to_string(),
+                    quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(1.0)),
+                },
+            ],
+        }];
+        let defs = vec![VariableDef::state("xp", VarKind::Number, Value::Num(0.0))];
+        let template = ScenarioDef {
+            id: "sequence".to_string(),
+            name: String::new(),
+            source_id: "grind".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(1.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let steps = vec![
+            ActivityStep {
+                source_id: "grind".to_string(),
+                attempts: 10,
+            },
+            ActivityStep {
+                source_id: "spend".to_string(),
+                attempts: 2,
+            },
+        ];
+        let mut rng = SeededRng::new(1);
+        let results = run_activity_sequence(
+            &[grind, spend],
+            &template,
+            &steps,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].final_state["xp"].as_num().unwrap(), 100.0);
+        assert_eq!(results[1].grants_total["gem"], 2.0);
+        assert_eq!(results[1].final_state["xp"].as_num().unwrap(), 0.0);
+        assert!(
+            run_activity_sequence(
+                &[chance_source(1.0)],
+                &template,
+                &[],
+                &defs,
+                &[],
+                HashMap::new(),
+                &mut rng,
+            )
+            .is_err()
+        );
     }
 
     #[test]

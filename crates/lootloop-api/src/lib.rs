@@ -11,18 +11,19 @@ pub use comparison::{
 pub use contract::{ApiEnvelope, ContractPing};
 pub use error::{ApiError, ApiErrorCode};
 pub use lootloop_core::{
-    Assertion, AssertionComparison, AssertionOutcome, AssertionResult, AssertionTarget,
-    AttemptOutcome, CategoryV2, Comparison, ComparisonResult, CurveDef, CurvePoint, DiceRoll,
-    DiceSpec, Effect, EvalContext, FormulaError, FormulaOrValue, GrantQuantity, ItemPropertyValue,
-    ItemV2, KeepDef, KeepMode, OutcomeDef, ProfileDef, ProjectV2, RepeatedRuns, RunResult,
-    ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition, SweepRow, SweepSpec,
-    UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source, attempts_to_first, check_mean,
-    check_percentile, check_statistic, curves_map, evaluate_item_property,
-    exact_expected_attempts_chance, exact_expected_roll_value, exact_source_success_probability,
-    exact_success_probability, exact_table_expected_quantity, exact_table_item_probability,
-    is_valid_identifier, merged_inputs, percentile, roll_chance, roll_decimal_range, roll_dice,
-    roll_integer_range, run_repeated, run_scenario, run_sweep, sample_mean, stddev, stderr_mean,
-    validate_effect_targets, validate_sources,
+    ActivityStep, Assertion, AssertionComparison, AssertionOutcome, AssertionResult,
+    AssertionTarget, AttemptOutcome, CategoryV2, Comparison, ComparisonResult, CurveDef,
+    CurvePoint, DiceRoll, DiceSpec, Effect, EvalContext, FormulaError, FormulaOrValue,
+    GrantQuantity, ItemPropertyValue, ItemV2, KeepDef, KeepMode, OutcomeDef, ProfileDef, ProjectV2,
+    RepeatedRuns, RunResult, ScenarioDef, SourceDef, SourceKind, StateUpdate, StopCondition,
+    SweepRow, SweepSpec, UpdateTrigger, VarKind, VarRole, VariableDef, attempt_source,
+    attempts_to_first, check_mean, check_percentile, check_statistic, curves_map,
+    evaluate_item_property, exact_expected_attempts_chance, exact_expected_roll_value,
+    exact_source_success_probability, exact_success_probability, exact_table_expected_quantity,
+    exact_table_item_probability, is_valid_identifier, merged_inputs, percentile, roll_chance,
+    roll_decimal_range, roll_dice, roll_integer_range, run_activity_sequence, run_repeated,
+    run_scenario, run_sweep, sample_mean, stddev, stderr_mean, validate_effect_targets,
+    validate_sources,
 };
 pub use model_v2::{
     migrate_v1_json, migrate_v1_json_with_report, migrate_v1_project,
