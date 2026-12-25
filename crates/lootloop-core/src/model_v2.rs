@@ -114,23 +114,23 @@ pub fn evaluate_item_property(
 
 pub fn curves_map(defs: &[CurveDef]) -> Result<HashMap<String, Curve>> {
     let mut map: HashMap<String, Curve> = HashMap::new();
-    for def in defs {
+    for (i, def) in defs.iter().enumerate() {
         if !crate::variables::is_valid_identifier(&def.id) {
             return Err(CoreError::Validation(format!(
-                "curve id {} is not a valid identifier",
+                "project.curves[{i}].id: curve id {} is not a valid identifier",
                 def.id
             )));
         }
         if def.points.is_empty() {
             return Err(CoreError::Validation(format!(
-                "curve {} has no points",
+                "project.curves[{i}].points: curve {} has no points",
                 def.id
             )));
         }
         for window in def.points.windows(2) {
             if window[1].x <= window[0].x {
                 return Err(CoreError::Validation(format!(
-                    "curve {} points must have strictly increasing x",
+                    "project.curves[{i}].points: curve {} points must have strictly increasing x",
                     def.id
                 )));
             }
@@ -141,7 +141,7 @@ pub fn curves_map(defs: &[CurveDef]) -> Result<HashMap<String, Curve>> {
         };
         if map.insert(def.id.clone(), curve).is_some() {
             return Err(CoreError::Validation(format!(
-                "duplicate curve id {}",
+                "project.curves[{i}].id: duplicate curve id {}",
                 def.id
             )));
         }
@@ -228,5 +228,10 @@ mod tests {
             interpolation: Interpolation::Step,
         };
         assert!(curves_map(&[def.clone(), def]).is_err());
+        let err = curves_map(&bad_x).unwrap_err().to_string();
+        assert!(
+            err.contains("project.curves[0]"),
+            "error names the path: {err}"
+        );
     }
 }
