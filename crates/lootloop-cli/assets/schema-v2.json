@@ -237,7 +237,7 @@
         "source_id": { "type": "string" },
         "profile_id": { "type": "string" },
         "inputs": { "type": "object", "additionalProperties": true },
-        "attempts": { "type": "integer", "minimum": 0 },
+        "attempts": { "$ref": "#/$defs/formulaOrValue" },
         "hours": { "type": "number" },
         "attempts_per_hour": { "type": "number" },
         "track_variable": { "type": "string" },

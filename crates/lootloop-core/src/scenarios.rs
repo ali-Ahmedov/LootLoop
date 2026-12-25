@@ -7,7 +7,7 @@ use crate::formula::Value;
 use crate::model_v2::ProfileDef;
 use crate::rng::SeededRng;
 use crate::sources::{AttemptRun, SourceDef, apply_effect, attempt_source};
-use crate::variables::{EvalContext, UpdateTrigger, VarRole, VariableDef};
+use crate::variables::{EvalContext, FormulaOrValue, UpdateTrigger, VarRole, VariableDef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -28,7 +28,7 @@ pub struct ScenarioDef {
     #[serde(default)]
     pub inputs: HashMap<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attempts: Option<u64>,
+    pub attempts: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hours: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,7 +154,30 @@ fn run_scenario_inner(
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
     validate_effect_targets(defs, sources, &scenario.id)?;
 
-    let mut duration: Option<u64> = scenario.attempts;
+    let mut duration: Option<u64> = None;
+    if let Some(field) = &scenario.attempts {
+        let value = match field {
+            FormulaOrValue::Literal(v) => *v,
+            FormulaOrValue::Formula(text) => {
+                let evaluated = ctx
+                    .eval_dynamic(text, &HashMap::new(), &HashMap::new())
+                    .map_err(|e| validation(&scenario.id, e.to_string()))?;
+                evaluated.as_num().ok_or_else(|| {
+                    validation(
+                        &scenario.id,
+                        "attempts formula did not evaluate to a number".to_string(),
+                    )
+                })?
+            }
+        };
+        if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > u64::MAX as f64 {
+            return Err(validation(
+                &scenario.id,
+                format!("attempts value {value} is not a non-negative integer"),
+            ));
+        }
+        duration = Some(value as u64);
+    }
     if let (Some(hours), Some(attempts_per_hour)) = (scenario.hours, scenario.attempts_per_hour) {
         let product = hours * attempts_per_hour;
         if !product.is_finite() || product < 0.0 || product.fract() != 0.0 {
@@ -633,7 +656,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(1000),
+            attempts: Some(FormulaOrValue::literal(1000 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![StopCondition::LevelReached {
@@ -668,7 +691,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(4),
+            attempts: Some(FormulaOrValue::literal(4 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -739,7 +762,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: Some("xp".to_string()),
-            attempts: Some(100),
+            attempts: Some(FormulaOrValue::literal(100 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -787,7 +810,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: Some("xp".to_string()),
-            attempts: Some(100),
+            attempts: Some(FormulaOrValue::literal(100 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -827,7 +850,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(1),
+            attempts: Some(FormulaOrValue::literal(1 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -863,7 +886,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(50),
+            attempts: Some(FormulaOrValue::literal(50 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -919,7 +942,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(100),
+            attempts: Some(FormulaOrValue::literal(100 as f64)),
             hours: Some(1.0),
             attempts_per_hour: Some(10.0),
             stop_conditions: vec![],
@@ -956,7 +979,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(3),
+            attempts: Some(FormulaOrValue::literal(3 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -996,7 +1019,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: Some("xp_double".to_string()),
-            attempts: Some(100),
+            attempts: Some(FormulaOrValue::literal(100 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![StopCondition::LevelReached {
@@ -1030,7 +1053,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(100),
+            attempts: Some(FormulaOrValue::literal(100 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -1055,7 +1078,7 @@ mod tests {
             flag_clone.store(true, Ordering::Relaxed);
         });
         let long_scenario = ScenarioDef {
-            attempts: Some(10_000_000),
+            attempts: Some(FormulaOrValue::literal(10_000_000 as f64)),
             ..scenario.clone()
         };
         let mut rng = SeededRng::new(1);
@@ -1121,7 +1144,7 @@ mod tests {
             profile_id: None,
             inputs: HashMap::new(),
             track_variable: None,
-            attempts: Some(10),
+            attempts: Some(FormulaOrValue::literal(10 as f64)),
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
@@ -1132,6 +1155,38 @@ mod tests {
         assert_eq!(result.attempts_done, 10);
         assert_eq!(result.final_state["level"].as_num().unwrap(), 2.0);
         assert_eq!(result.final_state["xp"].as_num().unwrap(), 200.0);
+    }
+
+    #[test]
+    fn attempts_accepts_formula() {
+        let defs = vec![VariableDef::input(
+            "level",
+            VarKind::Number,
+            Value::Num(3.0),
+        )];
+        let scenario = ScenarioDef {
+            id: "formula-attempts".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::formula("level * 10")),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.0)],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 30);
     }
 
     #[test]
