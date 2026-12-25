@@ -27,8 +27,9 @@ pub use lootloop_core::{
 };
 pub use model_v2::{
     migrate_v1_json, migrate_v1_json_with_report, migrate_v1_project,
-    migrate_v1_project_with_report, parse_project_v2, scenario_report, scenario_report_cancellable,
-    scenario_report_multi, scenario_report_multi_cancellable, validate_project_v2,
+    migrate_v1_project_with_report, parse_project_v2, run_preset_assertions, scenario_report,
+    scenario_report_cancellable, scenario_report_multi, scenario_report_multi_cancellable,
+    validate_project_v2,
 };
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,

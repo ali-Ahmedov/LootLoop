@@ -167,6 +167,9 @@
         "track_variable": "gold",
         "stop_conditions": []
       }
+    ],
+    "assertions": [
+      { "id": "grind-progress", "scenario_id": "grind", "variable": "xp", "stat": "percentile", "percentile": 100, "op": "at-least", "expected": 300 }
     ]
   }
 }

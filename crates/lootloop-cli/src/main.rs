@@ -28,7 +28,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -79,8 +79,8 @@ enum Command {
         seed: u64,
         stat: AssertStat,
         percentile: f64,
-        op: lootloop_api::Comparison,
-        expected: f64,
+        op: Option<lootloop_api::Comparison>,
+        expected: Option<f64>,
         tolerance: f64,
         out: Option<String>,
     },
@@ -413,14 +413,20 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         }
     }
     if first == "assert" {
-        let (Some(op_raw), Some(expected)) = (assert_op, assert_expected) else {
-            return Err("assert requires --op and --expected".to_string());
-        };
-        let op = match op_raw.as_str() {
-            "at-least" => lootloop_api::Comparison::AtLeast,
-            "at-most" => lootloop_api::Comparison::AtMost,
-            "near" => lootloop_api::Comparison::Near,
-            other => return Err(format!("invalid --op {other}")),
+        let op = match (&assert_op, &assert_expected) {
+            (None, None) => None,
+            (Some(op_raw), Some(_)) => Some(match op_raw.as_str() {
+                "at-least" => lootloop_api::Comparison::AtLeast,
+                "at-most" => lootloop_api::Comparison::AtMost,
+                "near" => lootloop_api::Comparison::Near,
+                other => return Err(format!("invalid --op {other}")),
+            }),
+            _ => {
+                return Err(
+                    "assert requires both --op and --expected, or neither to run preset assertions"
+                        .to_string(),
+                );
+            }
         };
         return Ok(Command::Assert {
             path: path.clone(),
@@ -429,7 +435,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             stat: assert_stat.unwrap_or(AssertStat::Percentile),
             percentile: assert_percentile.unwrap_or(50.0),
             op,
-            expected,
+            expected: assert_expected,
             tolerance: assert_tolerance.unwrap_or(0.0),
             out: out_file,
         });
@@ -792,8 +798,8 @@ fn migrate_command(path: &str, out: &Option<String>) -> Result<String, (u8, Stri
 struct AssertParams {
     stat: AssertStat,
     percentile: f64,
-    op: lootloop_api::Comparison,
-    expected: f64,
+    op: Option<lootloop_api::Comparison>,
+    expected: Option<f64>,
     tolerance: f64,
 }
 
@@ -812,6 +818,27 @@ fn assert_command(
         tolerance,
     } = *params;
     let project = load_project(path)?;
+    if op.is_none() {
+        let rows = lootloop_api::run_preset_assertions(&project, seed)
+            .map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
+        let all_passed = rows.iter().all(|row| row["passed"].as_bool() == Some(true));
+        let json = serde_json::json!({
+            "ok": all_passed,
+            "command": "assert",
+            "mode": "preset",
+            "assertions": rows,
+        })
+        .to_string();
+        if all_passed {
+            return emit(out, json);
+        }
+        return match emit(out, json.clone()) {
+            Ok(_) => Err((EXIT_ASSERT_FAILED, json)),
+            Err(error) => Err(error),
+        };
+    }
+    let op = op.unwrap();
+    let expected = expected.unwrap();
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let mut rng = SeededRng::new(seed);
@@ -1358,13 +1385,35 @@ mod tests {
                 seed: DEFAULT_SEED,
                 stat: AssertStat::Percentile,
                 percentile: 90.0,
-                op: lootloop_api::Comparison::AtLeast,
-                expected: 100.0,
+                op: Some(lootloop_api::Comparison::AtLeast),
+                expected: Some(100.0),
                 tolerance: 0.0,
                 out: None,
             }
         );
-        assert!(parse_args(&["assert".to_string(), "p.json".to_string()]).is_err());
+        assert_eq!(
+            parse_args(&["assert".to_string(), "p.json".to_string()]).unwrap(),
+            Command::Assert {
+                path: "p.json".to_string(),
+                scenario: None,
+                seed: DEFAULT_SEED,
+                stat: AssertStat::Percentile,
+                percentile: 50.0,
+                op: None,
+                expected: None,
+                tolerance: 0.0,
+                out: None,
+            }
+        );
+        assert!(
+            parse_args(&[
+                "assert".to_string(),
+                "p.json".to_string(),
+                "--op".to_string(),
+                "near".to_string(),
+            ])
+            .is_err()
+        );
         assert!(
             parse_args(&[
                 "assert".to_string(),

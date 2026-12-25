@@ -25,6 +25,7 @@ formula strings.
 | `sources[]` | source | what gets rolled |
 | `profiles[]` | `{id, name, inputs}` | reusable input sets |
 | `scenarios[]` | scenario | runnable definitions |
+| `assertions[]` | `{id, scenario_id, variable, stat?, percentile?, op, expected, tolerance?, seed?}` | bundled checks run by `lootloop-cli assert` without `--op`/`--expected`; `stat` defaults to `percentile` (50), `op` is `at-least`/`at-most`/`near` |
 
 ## item
 

@@ -275,6 +275,80 @@ fn sanitize_variable_id(raw: &str, taken: &mut std::collections::HashSet<String>
     }
 }
 
+pub fn run_preset_assertions(
+    project: &ProjectV2,
+    base_seed: u64,
+) -> Result<Vec<serde_json::Value>> {
+    let curves = curves_map(&project.curves)?;
+    let mut rows = Vec::new();
+    for assertion in &project.assertions {
+        let scenario = project
+            .scenarios
+            .iter()
+            .find(|s| s.id == assertion.scenario_id)
+            .ok_or_else(|| {
+                CoreError::Validation(format!(
+                    "assertion {} references unknown scenario {}",
+                    assertion.id, assertion.scenario_id
+                ))
+            })?
+            .clone();
+        let mut tracked_scenario = scenario.clone();
+        tracked_scenario.track_variable = Some(assertion.variable.clone());
+        let mut rng = SeededRng::new(assertion.seed.unwrap_or(base_seed));
+        let result = run_scenario(
+            &project.sources,
+            &tracked_scenario,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            &mut rng,
+        )?;
+        let op = match assertion.op.as_str() {
+            "at-least" => lootloop_core::Comparison::AtLeast,
+            "at-most" => lootloop_core::Comparison::AtMost,
+            "near" => lootloop_core::Comparison::Near,
+            other => {
+                return Err(CoreError::Validation(format!(
+                    "assertion {} has invalid op {other}",
+                    assertion.id
+                )));
+            }
+        };
+        let outcome = match assertion.stat.as_str() {
+            "percentile" => lootloop_core::check_percentile(
+                &result.samples,
+                assertion.percentile.unwrap_or(50.0),
+                op,
+                assertion.expected,
+                assertion.tolerance.unwrap_or(0.0),
+            ),
+            "mean" => lootloop_core::check_mean(
+                &result.samples,
+                op,
+                assertion.expected,
+                assertion.tolerance.unwrap_or(0.0),
+            ),
+            other => {
+                return Err(CoreError::Validation(format!(
+                    "assertion {} has invalid stat {other}",
+                    assertion.id
+                )));
+            }
+        };
+        rows.push(serde_json::json!({
+            "id": assertion.id,
+            "scenario": assertion.scenario_id,
+            "variable": assertion.variable,
+            "stat": assertion.stat,
+            "observed": outcome.observed,
+            "expected": assertion.expected,
+            "passed": outcome.passed,
+        }));
+    }
+    Ok(rows)
+}
+
 pub fn migrate_v1_project(v1: &lootloop_core::model::Project) -> ProjectV2 {
     migrate_v1_project_with_report(v1).0
 }
@@ -393,6 +467,7 @@ pub fn migrate_v1_project_with_report(
                 ..ScenarioDef::default()
             })
             .collect(),
+        assertions: Vec::new(),
     };
     (project, warnings)
 }
@@ -848,6 +923,23 @@ mod tests {
         let result =
             scenario_report_multi_cancellable(&project, &project.scenarios[0], 10, 3, &flag);
         assert!(matches!(result, Err(CoreError::Cancelled)));
+    }
+
+    #[test]
+    fn preset_assertions_all_pass() {
+        for (label, text) in [
+            ("rpg", RPG_PRESET),
+            ("gacha", GACHA_PRESET),
+            ("looter", LOOTER_PRESET),
+        ] {
+            let project = parse_project_v2(text).unwrap();
+            assert!(!project.assertions.is_empty(), "{label} has assertions");
+            let rows = run_preset_assertions(&project, 42).unwrap();
+            assert!(
+                rows.iter().all(|row| row["passed"].as_bool() == Some(true)),
+                "{label}: {rows:?}"
+            );
+        }
     }
 
     #[test]

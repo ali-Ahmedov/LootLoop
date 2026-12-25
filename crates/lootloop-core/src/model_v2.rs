@@ -53,6 +53,27 @@ pub struct ProfileDef {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresetAssertion {
+    pub id: String,
+    pub scenario_id: String,
+    pub variable: String,
+    #[serde(default = "default_assert_stat")]
+    pub stat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percentile: Option<f64>,
+    pub op: String,
+    pub expected: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+}
+
+fn default_assert_stat() -> String {
+    "percentile".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectV2 {
     pub id: String,
     pub name: String,
@@ -70,6 +91,8 @@ pub struct ProjectV2 {
     pub profiles: Vec<ProfileDef>,
     #[serde(default)]
     pub scenarios: Vec<ScenarioDef>,
+    #[serde(default)]
+    pub assertions: Vec<PresetAssertion>,
 }
 
 pub const SCHEMA_VERSION_V2: u32 = 2;

@@ -51,6 +51,7 @@ lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out 
 lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE]
 lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
 lootloop-cli migrate <project.v1.json> [--out FILE]
@@ -63,7 +64,9 @@ scenario's entry source; with `--item` it prints that item's exact
 probability (table sources); `--expected` switches the value to the
 exact expected roll value, or with `--item` the exact expected quantity
 per attempt; `--attempts` (chance sources, no `--item`) prints the exact
-expected attempts to first success. `report` combines the exact result (or an explicit
+expected attempts to first success. `assert` checks a statistic of the
+tracked variable (exit `7` when the check fails); without `--op`/`--expected`
+it runs the project's bundled `assertions` instead. `report` combines the exact result (or an explicit
 unsupported marker) with a seeded simulation (`--runs N` repeats it over
 consecutive seeds and aggregates mean grants). `migrate` converts a
 v1 project file to v2 (pretty JSON to stdout, or to `--out FILE`).
@@ -74,7 +77,8 @@ prints a short confirmation). Any command accepts `--json-errors` to
 print machine-readable errors (`{"ok":false,"code":N,"error":"…"}` on
 stderr) instead of plain text. Exit codes: `0` ok,
 `2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
-error, `6` exact probability unsupported for this source. Example project
+error, `6` exact probability unsupported for this source, `7` assertion
+failed. Example project
 files (the five specification worked cases plus genre presets) live in
 `fixtures/v2/`; `lootloop-cli schema` prints the v2 JSON schema.
 

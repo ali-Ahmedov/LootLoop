@@ -130,6 +130,9 @@
         "attempts": 200,
         "stop_conditions": []
       }
+    ],
+    "assertions": [
+      { "id": "raid-ammo", "scenario_id": "raid", "variable": "ammo_spent", "stat": "percentile", "percentile": 100, "op": "at-least", "expected": 5000 }
     ]
   }
 }

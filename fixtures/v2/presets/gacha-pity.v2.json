@@ -112,6 +112,9 @@
           { "kind": "item_obtained", "item": "featured-weapon", "quantity": 1 }
         ]
       }
+    ],
+    "assertions": [
+      { "id": "pity-bound", "scenario_id": "first-featured", "variable": "pulls", "stat": "percentile", "percentile": 100, "op": "at-most", "expected": 101 }
     ]
   }
 }

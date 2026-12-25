@@ -21,7 +21,23 @@
         "curves": { "type": "array", "items": { "$ref": "#/$defs/curve" } },
         "sources": { "type": "array", "items": { "$ref": "#/$defs/source" } },
         "profiles": { "type": "array", "items": { "$ref": "#/$defs/profile" } },
-        "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } }
+        "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } },
+        "assertions": { "type": "array", "items": { "$ref": "#/$defs/presetAssertion" } }
+      }
+    },
+    "presetAssertion": {
+      "type": "object",
+      "required": ["id", "scenario_id", "variable", "op", "expected"],
+      "properties": {
+        "id": { "type": "string" },
+        "scenario_id": { "type": "string" },
+        "variable": { "type": "string" },
+        "stat": { "enum": ["percentile", "mean"], "default": "percentile" },
+        "percentile": { "type": "number", "minimum": 0, "maximum": 100 },
+        "op": { "enum": ["at-least", "at-most", "near"] },
+        "expected": { "type": "number" },
+        "tolerance": { "type": "number", "minimum": 0 },
+        "seed": { "type": "integer", "minimum": 0 }
       }
     },
     "item": {
