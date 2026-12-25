@@ -1073,6 +1073,68 @@ mod tests {
     }
 
     #[test]
+    fn level_up_via_derived_threshold_and_set_effect() {
+        let mut source = chance_source(1.0);
+        source.outcomes = vec![
+            crate::sources::OutcomeDef {
+                id: "level-up".to_string(),
+                enabled: true,
+                condition: Some("xp >= xp_needed".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects: vec![
+                    Effect::Subtract {
+                        variable: "xp".to_string(),
+                        value: FormulaOrValue::formula("xp_needed"),
+                    },
+                    Effect::Set {
+                        variable: "level".to_string(),
+                        value: FormulaOrValue::formula("level + 1"),
+                    },
+                ],
+            },
+            crate::sources::OutcomeDef {
+                id: "gain".to_string(),
+                enabled: true,
+                condition: None,
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects: vec![Effect::Add {
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::literal(30.0),
+                }],
+            },
+        ];
+        let defs = vec![
+            VariableDef::state("level", VarKind::Number, Value::Num(1.0)),
+            VariableDef::state("xp", VarKind::Number, Value::Num(0.0)),
+            VariableDef::derived("xp_needed", VarKind::Number, "level * 100"),
+        ];
+        let scenario = ScenarioDef {
+            id: "level-run".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(10),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result =
+            run_scenario(&[source], &scenario, &defs, &[], HashMap::new(), &mut rng).unwrap();
+        assert_eq!(result.attempts_done, 10);
+        assert_eq!(result.final_state["level"].as_num().unwrap(), 2.0);
+        assert_eq!(result.final_state["xp"].as_num().unwrap(), 200.0);
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
