@@ -70,7 +70,9 @@ v1 project file to v2 (pretty JSON to stdout, or to `--out FILE`).
 
 Successful commands print one JSON object to stdout (`--out FILE` on
 `run`/`report`/`sweep`/`migrate` writes the JSON to a file instead and
-prints a short confirmation). Exit codes: `0` ok,
+prints a short confirmation). Any command accepts `--json-errors` to
+print machine-readable errors (`{"ok":false,"code":N,"error":"…"}` on
+stderr) instead of plain text. Exit codes: `0` ok,
 `2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
 error, `6` exact probability unsupported for this source. Example project
 files (the five specification worked cases plus genre presets) live in

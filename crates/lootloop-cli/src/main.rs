@@ -28,7 +28,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] --op at-least|at-most|near --expected X [--tolerance T] [--out FILE]\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -925,12 +925,54 @@ fn validate_command(path: &str) -> Result<String, (u8, String)> {
     Ok(value.to_string())
 }
 
+fn strip_json_errors_flag(args: Vec<String>) -> Result<(Vec<String>, bool), String> {
+    let mut json_errors = false;
+    let mut filtered = Vec::new();
+    for arg in args {
+        if arg == "--json-errors" {
+            if json_errors {
+                return Err("--json-errors given twice".to_string());
+            }
+            json_errors = true;
+        } else {
+            filtered.push(arg);
+        }
+    }
+    Ok((filtered, json_errors))
+}
+
+fn print_error(json_errors: bool, code: u8, message: &str) {
+    if json_errors {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "ok": false,
+                "code": code,
+                "error": message,
+            })
+        );
+    } else {
+        eprintln!("error: {message}");
+    }
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let (args, json_errors) = match strip_json_errors_flag(raw_args) {
+        Ok(pair) => pair,
+        Err(e) => {
+            eprintln!("error: {e}\n{USAGE}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
     let command = match parse_args(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: {e}\n{USAGE}");
+            if json_errors {
+                print_error(true, EXIT_USAGE, &e);
+            } else {
+                eprintln!("error: {e}\n{USAGE}");
+            }
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -1022,7 +1064,7 @@ fn main() -> ExitCode {
             ExitCode::from(code)
         }
         Err((code, message)) => {
-            eprintln!("error: {message}");
+            print_error(json_errors, code, &message);
             ExitCode::from(code)
         }
     }
@@ -1358,6 +1400,28 @@ mod tests {
             }
         );
         assert!(parse_args(&["compare".to_string(), "a.json".to_string()]).is_err());
+    }
+
+    #[test]
+    fn strip_json_errors_flag_works() {
+        let (args, flag) = strip_json_errors_flag(vec![
+            "run".to_string(),
+            "--json-errors".to_string(),
+            "p.json".to_string(),
+        ])
+        .unwrap();
+        assert!(flag);
+        assert_eq!(args, vec!["run".to_string(), "p.json".to_string()]);
+        let (args, flag) = strip_json_errors_flag(vec!["run".to_string()]).unwrap();
+        assert!(!flag);
+        assert_eq!(args, vec!["run".to_string()]);
+        assert!(
+            strip_json_errors_flag(vec![
+                "--json-errors".to_string(),
+                "--json-errors".to_string(),
+            ])
+            .is_err()
+        );
     }
 
     #[test]
