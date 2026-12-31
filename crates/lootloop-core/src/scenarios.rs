@@ -165,6 +165,32 @@ pub fn run_scenario_cancellable(
             cancel: Some(cancel),
             initial_state: None,
             initial_inventory: None,
+            cancel_partial: false,
+        },
+    )
+}
+
+pub fn run_scenario_cancellable_partial(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<RunResult> {
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions {
+            cancel: Some(cancel),
+            initial_state: None,
+            initial_inventory: None,
+            cancel_partial: true,
         },
     )
 }
@@ -174,6 +200,7 @@ struct RunInnerOptions<'a> {
     cancel: Option<&'a std::sync::atomic::AtomicBool>,
     initial_state: Option<HashMap<String, Value>>,
     initial_inventory: Option<std::collections::BTreeMap<String, f64>>,
+    cancel_partial: bool,
 }
 
 fn run_scenario_inner(
@@ -213,6 +240,16 @@ fn run_scenario_inner(
             if let Some(flag) = cancel
                 && flag.load(std::sync::atomic::Ordering::Relaxed)
             {
+                if options.cancel_partial {
+                    return Ok(RunResult {
+                        attempts_done,
+                        grants_total,
+                        inventory,
+                        final_state,
+                        stopped_by: Some("cancelled".to_string()),
+                        samples,
+                    });
+                }
                 return Err(CoreError::Cancelled);
             }
         }
@@ -335,6 +372,10 @@ fn run_scenario_inner(
         if let Some(flag) = cancel
             && flag.load(std::sync::atomic::Ordering::Relaxed)
         {
+            if options.cancel_partial {
+                stopped_by = Some("cancelled".to_string());
+                break;
+            }
             return Err(crate::error::CoreError::Cancelled);
         }
         if let Some(d) = duration
@@ -618,6 +659,7 @@ pub fn run_activity_sequence(
                 cancel: None,
                 initial_state: carried_state.take(),
                 initial_inventory: carried_inventory.take(),
+                cancel_partial: false,
             },
         )?;
         carried_state = Some(
@@ -1284,6 +1326,21 @@ mod tests {
         );
         handle.join().unwrap();
         assert!(matches!(result, Err(crate::error::CoreError::Cancelled)));
+
+        let preset = AtomicBool::new(true);
+        let mut rng = SeededRng::new(1);
+        let partial = run_scenario_cancellable_partial(
+            &[chance_source(0.5)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+            &preset,
+        )
+        .unwrap();
+        assert_eq!(partial.attempts_done, 0);
+        assert_eq!(partial.stopped_by.as_deref(), Some("cancelled"));
     }
 
     #[test]

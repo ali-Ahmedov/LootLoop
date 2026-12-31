@@ -2,7 +2,8 @@ use std::process::ExitCode;
 
 use lootloop_api::{
     EvalContext, ProjectV2, SweepSpec, curves_map, exact_source_success_probability, merged_inputs,
-    parse_project_v2, percentile, run_scenario, run_sweep, sample_mean,
+    parse_project_v2, percentile, run_scenario, run_scenario_cancellable_partial, run_sweep,
+    sample_mean,
 };
 use lootloop_core::{FormulaValue, SeededRng};
 
@@ -13,12 +14,36 @@ const EXIT_VALIDATION: u8 = 4;
 const EXIT_RUNTIME: u8 = 5;
 const EXIT_UNSUPPORTED: u8 = 6;
 const EXIT_ASSERT_FAILED: u8 = 7;
+const EXIT_CANCELLED: u8 = 8;
+
+static CANCEL_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+extern "system" fn ctrl_c_handler(kind: u32) -> i32 {
+    if kind == 0 {
+        CANCEL_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    1
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+}
+
+fn install_cancel_handler() {
+    #[cfg(windows)]
+    unsafe {
+        SetConsoleCtrlHandler(Some(ctrl_c_handler), 1);
+    }
+}
 
 fn exit_for_core(error: &lootloop_core::CoreError) -> u8 {
     match error {
         lootloop_core::CoreError::Validation(_) => EXIT_VALIDATION,
         lootloop_core::CoreError::Unsupported(_) => EXIT_UNSUPPORTED,
-        lootloop_core::CoreError::Internal(_) | lootloop_core::CoreError::Cancelled => EXIT_RUNTIME,
+        lootloop_core::CoreError::Cancelled => EXIT_CANCELLED,
+        lootloop_core::CoreError::Internal(_) => EXIT_RUNTIME,
     }
 }
 
@@ -536,8 +561,14 @@ fn run_command(
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     if runs > 1 {
-        let mut report = lootloop_api::scenario_report_multi(&project, &scenario, seed, runs)
-            .map_err(map_core)?;
+        let mut report = lootloop_api::scenario_report_multi_cancellable(
+            &project,
+            &scenario,
+            seed,
+            runs,
+            &CANCEL_FLAG,
+        )
+        .map_err(map_core)?;
         if let Some(object) = report.as_object_mut() {
             object.insert("ok".to_string(), serde_json::json!(true));
             object.insert("command".to_string(), serde_json::json!("run"));
@@ -545,15 +576,17 @@ fn run_command(
         return emit(out, report.to_string());
     }
     let mut rng = SeededRng::new(seed);
-    let result = run_scenario(
+    let result = run_scenario_cancellable_partial(
         &project.sources,
         &scenario,
         &project.variables,
         &project.profiles,
         curves,
         &mut rng,
+        &CANCEL_FLAG,
     )
     .map_err(map_core)?;
+    let cancelled = result.stopped_by.as_deref() == Some("cancelled");
     let samples_json = if result.samples.is_empty() {
         serde_json::Value::Null
     } else {
@@ -574,22 +607,27 @@ fn run_command(
             )
         })
         .collect();
-    emit(
-        out,
-        serde_json::json!({
-            "ok": true,
-            "command": "run",
-            "scenario": scenario.id,
-            "seed": seed,
-            "attempts_done": result.attempts_done,
-            "stopped_by": result.stopped_by,
-            "grants_total": result.grants_total,
-            "inventory": result.inventory,
-            "final_state": final_state,
-            "samples": samples_json,
-        })
-        .to_string(),
-    )
+    let json = serde_json::json!({
+        "ok": !cancelled,
+        "cancelled": cancelled,
+        "command": "run",
+        "scenario": scenario.id,
+        "seed": seed,
+        "attempts_done": result.attempts_done,
+        "stopped_by": result.stopped_by,
+        "grants_total": result.grants_total,
+        "inventory": result.inventory,
+        "final_state": final_state,
+        "samples": samples_json,
+    })
+    .to_string();
+    if cancelled {
+        return match emit(out, json.clone()) {
+            Ok(_) => Err((EXIT_CANCELLED, json)),
+            Err(error) => Err(error),
+        };
+    }
+    emit(out, json)
 }
 
 fn exact_command(
@@ -1004,6 +1042,7 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_USAGE);
         }
     };
+    install_cancel_handler();
     let outcome = match &command {
         Command::Help => {
             println!("{USAGE}");
@@ -1087,7 +1126,7 @@ fn main() -> ExitCode {
             println!("{json}");
             ExitCode::from(EXIT_OK)
         }
-        Err((code, message)) if code == EXIT_ASSERT_FAILED => {
+        Err((code, message)) if code == EXIT_ASSERT_FAILED || code == EXIT_CANCELLED => {
             println!("{message}");
             ExitCode::from(code)
         }

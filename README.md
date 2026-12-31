@@ -78,7 +78,8 @@ print machine-readable errors (`{"ok":false,"code":N,"error":"…"}` on
 stderr) instead of plain text. Exit codes: `0` ok,
 `2` usage error, `3` IO error, `4` validation/parse error, `5` runtime
 error, `6` exact probability unsupported for this source, `7` assertion
-failed. Example project
+failed, `8` cancelled (Ctrl-C during `run`/`report`; `run` prints the
+partial report). Example project
 files (the five specification worked cases plus genre presets) live in
 `fixtures/v2/`; `lootloop-cli schema` prints the v2 JSON schema.
 
