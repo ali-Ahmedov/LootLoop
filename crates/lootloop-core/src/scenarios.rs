@@ -3012,6 +3012,83 @@ mod tests {
     }
 
     #[test]
+    fn streamed_outcomes_survive_unrelated_event_rolls() {
+        let mut streamed = chance_source(0.5);
+        streamed.id = "streamed".to_string();
+        streamed.stream = Some("alpha".to_string());
+        streamed.outcomes = vec![crate::sources::OutcomeDef {
+            id: "hit".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "hits".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            }],
+        }];
+        let mut plain = chance_source(0.5);
+        plain.id = "plain".to_string();
+        plain.outcomes = vec![crate::sources::OutcomeDef {
+            id: "noise".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "junk".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            }],
+        }];
+        let defs = vec![
+            VariableDef::state("hits", VarKind::Number, Value::Num(0.0)),
+            VariableDef::state("junk", VarKind::Number, Value::Num(0.0)),
+        ];
+        let base = ScenarioDef {
+            id: "iso".to_string(),
+            name: String::new(),
+            source_id: "streamed".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("hits".to_string()),
+            attempts: Some(FormulaOrValue::literal(20.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: Some(FormulaOrValue::literal(1.0)),
+            track_events: false,
+            invariants: vec![],
+            track_variables: vec![],
+            clock_domain: None,
+            events: vec![],
+        };
+        let sources = vec![streamed.clone(), plain.clone()];
+        let mut rng = SeededRng::new(7);
+        let alone = run_scenario(&sources, &base, &defs, &[], HashMap::new(), &mut rng).unwrap();
+        let with_events = ScenarioDef {
+            events: vec![ScheduledEventDef {
+                id: "noise-ev".to_string(),
+                at: FormulaOrValue::literal(0.0),
+                source_id: "plain".to_string(),
+                every: Some(FormulaOrValue::literal(1.0)),
+                max_fires: None,
+                domain: None,
+            }],
+            ..base.clone()
+        };
+        let mut rng = SeededRng::new(7);
+        let interleaved =
+            run_scenario(&sources, &with_events, &defs, &[], HashMap::new(), &mut rng).unwrap();
+        assert_eq!(alone.samples, interleaved.samples);
+        assert!(interleaved.final_state["junk"].as_num().unwrap() > 0.0);
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),

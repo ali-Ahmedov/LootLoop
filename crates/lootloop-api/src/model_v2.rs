@@ -2110,6 +2110,53 @@ mod tests {
     }
 
     #[test]
+    fn pareto_all_infeasible_has_empty_frontier() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "pareto-inf", "name": "ParetoInf", "items": [], "categories": [],
+            "variables": [
+              {"id": "a", "name": "A", "label": "A", "role": "input", "kind": "number", "default": 0},
+              {"id": "b", "name": "B", "label": "B", "role": "input", "kind": "number", "default": 0},
+              {"id": "x", "name": "X", "label": "X", "role": "state", "kind": "number", "default": 0},
+              {"id": "y", "name": "Y", "label": "Y", "role": "state", "kind": "number", "default": 0}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "roll", "name": "Roll", "kind": "chance", "probability": 1,
+               "outcomes": [{"id": "o", "enabled": true, "condition": "success",
+                 "effects": [{"type": "add", "variable": "x", "value": "a"},
+                             {"type": "add", "variable": "y", "value": "b"}]}]}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "run", "name": "Run", "source_id": "roll", "attempts": 2,
+               "track_variable": "x", "stop_conditions": []}
+            ],
+            "assertions": []
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        let result = pareto_frontier(
+            &project,
+            &project.scenarios[0],
+            "a",
+            &[1.0],
+            "b",
+            &[2.0],
+            "x",
+            "y",
+            false,
+            false,
+            Some(-100.0),
+            7,
+        )
+        .unwrap();
+        assert_eq!(result["frontier"].as_array().unwrap().len(), 0);
+        assert_eq!(result["points"][0]["feasible"], serde_json::json!(false));
+    }
+
+    #[test]
     fn classify_levels_are_honest() {
         let project = parse_project_v2(RPG_PRESET).unwrap();
         let classified = classify_project(&project).unwrap();

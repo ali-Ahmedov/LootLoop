@@ -186,6 +186,15 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_id_stays_cancelled_after_reschedule() {
+        let mut s = Scheduler::new();
+        s.schedule(1.0, "ev", "src").unwrap();
+        assert!(s.cancel("ev"));
+        s.schedule(2.0, "ev", "src").unwrap();
+        assert!(s.pop_due(10.0).is_none());
+    }
+
+    #[test]
     fn recurring_reschedule_uses_scheduled_time() {
         let mut s = Scheduler::new();
         s.schedule(2.0, "tick", "src").unwrap();

@@ -1609,6 +1609,28 @@ mod tests {
         assert_eq!(c.resolve("traversed").unwrap(), Value::Num(130.0));
         assert_eq!(c.eval("exists(\"c1\")").unwrap(), Value::Bool(true));
         assert_eq!(c.eval("exists(\"ghost\")").unwrap(), Value::Bool(false));
+        let chained = ctx(vec![], &[]).with_unit_defs(vec![
+            UnitDef {
+                id: "min".to_string(),
+                base: Some("s".to_string()),
+                factor: 60.0,
+            },
+            UnitDef {
+                id: "ms".to_string(),
+                base: Some("s".to_string()),
+                factor: 0.001,
+            },
+            UnitDef {
+                id: "s".to_string(),
+                base: None,
+                factor: 1.0,
+            },
+        ]);
+        assert_eq!(
+            chained.eval("convert(2, \"min\", \"ms\")").unwrap(),
+            Value::Num(120_000.0)
+        );
+        assert!(chained.eval("convert(1, \"min\", \"gold\")").is_err());
         assert!(c.eval("prop(\"ghost\", \"spending\")").is_err());
     }
 

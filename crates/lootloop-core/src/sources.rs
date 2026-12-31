@@ -2462,6 +2462,113 @@ mod tests {
     }
 
     #[test]
+    fn nested_failure_rolls_back_entities_transfers_and_cancels() {
+        let make = |id: &str, effects: Vec<Effect>| SourceDef {
+            id: id.to_string(),
+            name: String::new(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(1.0)),
+            outcomes: vec![OutcomeDef {
+                id: format!("{id}-outcome"),
+                enabled: true,
+                condition: Some("success".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects,
+            }],
+            ..SourceDef::default()
+        };
+        let sources = vec![
+            make(
+                "a",
+                vec![
+                    Effect::CreateEntity {
+                        entity: "policy-1".to_string(),
+                        def_id: "machine".to_string(),
+                        values: HashMap::from([("rate".to_string(), FormulaOrValue::literal(5.0))]),
+                    },
+                    Effect::CancelEvent {
+                        id: "ev".to_string(),
+                    },
+                    Effect::TriggerSource {
+                        source: "b".to_string(),
+                    },
+                ],
+            ),
+            make(
+                "b",
+                vec![
+                    Effect::Transfer {
+                        from: "warehouse".to_string(),
+                        to: "shop".to_string(),
+                        amount: FormulaOrValue::literal(3.0),
+                    },
+                    Effect::TriggerSource {
+                        source: "c".to_string(),
+                    },
+                ],
+            ),
+            make(
+                "c",
+                vec![
+                    Effect::AddEntityProperty {
+                        entity: "policy-1".to_string(),
+                        property: "rate".to_string(),
+                        value: FormulaOrValue::literal(50.0),
+                    },
+                    Effect::SellItem {
+                        item: "gem".to_string(),
+                        quantity: GrantQuantity::amount(FormulaOrValue::literal(99.0)),
+                        variable: "warehouse".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    },
+                ],
+            ),
+        ];
+        let runtime = crate::variables::EntityRuntime::new(
+            [(
+                "machine".to_string(),
+                vec![("rate".to_string(), VarKind::Number, Value::Num(0.0), None)],
+            )]
+            .into_iter()
+            .collect(),
+            HashMap::new(),
+        );
+        let entities = crate::variables::shared_entities(runtime);
+        let scheduler =
+            std::rc::Rc::new(std::cell::RefCell::new(crate::scheduler::Scheduler::new()));
+        scheduler.borrow_mut().schedule(5.0, "ev", "a").unwrap();
+        let ctx = ctx_with(vec![
+            VariableDef::state("warehouse", VarKind::Number, Value::Num(10.0)),
+            VariableDef::state("shop", VarKind::Number, Value::Num(0.0)),
+        ])
+        .with_entities_shared(entities.clone())
+        .with_scheduler(scheduler.clone());
+        let mut state = num_state(&[("warehouse", 10.0), ("shop", 0.0)]);
+        let mut rng = SeededRng::new(3);
+        let mut inventory = std::collections::BTreeMap::new();
+        let mut counters: HashMap<String, u64> = HashMap::new();
+        let result = attempt_source(
+            &sources,
+            "a",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut inventory,
+            &mut counters,
+            3,
+        );
+        assert!(result.is_err());
+        assert_eq!(state["warehouse"].as_num().unwrap(), 10.0);
+        assert_eq!(state["shop"].as_num().unwrap(), 0.0);
+        assert!(!entities.borrow().contains("policy-1"));
+        assert!(!scheduler.borrow().is_cancelled("ev"));
+        assert!(inventory.is_empty());
+    }
+
+    #[test]
     fn xp_case_mean_matches_expected() {
         let sources = xp_sources();
         validate_sources(&sources).unwrap();
