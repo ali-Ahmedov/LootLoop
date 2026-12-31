@@ -431,11 +431,19 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
 
 pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
     let mut ids = std::collections::HashSet::new();
-    for source in sources {
+    for (i, source) in sources.iter().enumerate() {
         if !ids.insert(source.id.clone()) {
-            return Err(validation(&source.id, "duplicate source id".to_string()));
+            return Err(validation(
+                &source.id,
+                format!("project.sources[{i}].id: duplicate source id"),
+            ));
         }
-        validate_source_fields(source)?;
+        validate_source_fields(source).map_err(|e| match e {
+            CoreError::Validation(msg) => {
+                CoreError::Validation(format!("project.sources[{i}]: {msg}"))
+            }
+            other => other,
+        })?;
     }
     fn visit(
         id: &str,
@@ -467,8 +475,13 @@ pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
     let by_id: HashMap<&str, &SourceDef> = sources.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut stack = Vec::new();
     let mut done = std::collections::HashSet::new();
-    for source in sources {
-        visit(&source.id, &by_id, &mut stack, &mut done)?;
+    for (i, source) in sources.iter().enumerate() {
+        visit(&source.id, &by_id, &mut stack, &mut done).map_err(|e| match e {
+            CoreError::Validation(msg) => {
+                CoreError::Validation(format!("project.sources[{i}]: {msg}"))
+            }
+            other => other,
+        })?;
     }
     Ok(())
 }
@@ -1931,6 +1944,13 @@ mod tests {
             ..SourceDef::default()
         };
         assert!(validate_sources(&[missing_p.clone()]).is_err());
+        let err = validate_sources(&[missing_p.clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("project.sources[0]:"),
+            "error names the field path: {err}"
+        );
         missing_p.probability = Some(FormulaOrValue::literal(0.5));
         validate_sources(&[missing_p]).unwrap();
 
