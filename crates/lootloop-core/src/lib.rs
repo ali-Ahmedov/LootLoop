@@ -22,8 +22,9 @@ pub mod validation;
 pub mod variables;
 
 pub use analysis::{
-    AssertionOutcome, Comparison, attempts_to_first, check_mean, check_percentile, check_statistic,
-    confidence_interval, mean as sample_mean, percentile, stddev, stderr_mean,
+    AssertionOutcome, Comparison, attempts_to_first, bootstrap_ci, check_mean, check_percentile,
+    check_statistic, confidence_interval, correlation, mean as sample_mean, mean_is_stable,
+    percentile, stddev, stderr_mean, t_confidence_interval, t_critical, variance, wilson_interval,
 };
 pub use assertions::{
     Assertion, AssertionResult, AssertionStatus, AssertionTarget, TargetKind, evaluate,

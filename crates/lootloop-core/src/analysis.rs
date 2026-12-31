@@ -165,6 +165,130 @@ pub fn confidence_interval(samples: &[f64], level: f64) -> Option<(f64, f64)> {
     Some((mean_value - z * stderr, mean_value + z * stderr))
 }
 
+pub fn variance(samples: &[f64]) -> Option<f64> {
+    stddev(samples).map(|sd| sd * sd)
+}
+
+pub fn t_critical(degrees_freedom: usize, level: f64) -> Option<f64> {
+    if degrees_freedom == 0 || !(0.0..1.0).contains(&level) {
+        return None;
+    }
+    let z = normsinv(0.5 + level / 2.0);
+    if !z.is_finite() {
+        return None;
+    }
+    let df = degrees_freedom as f64;
+    let z2 = z * z;
+    let t = z
+        + (z2 * z + z) / (4.0 * df)
+        + (5.0 * z2 * z2 * z + 16.0 * z2 * z + 3.0 * z) / (96.0 * df * df)
+        + (3.0 * z2 * z2 * z2 * z + 19.0 * z2 * z2 * z + 17.0 * z2 * z - 15.0 * z)
+            / (384.0 * df * df * df);
+    if t.is_finite() { Some(t) } else { None }
+}
+
+pub fn t_confidence_interval(samples: &[f64], level: f64) -> Option<(f64, f64)> {
+    let finite_count = samples.iter().filter(|v| v.is_finite()).count();
+    if finite_count < 2 {
+        return None;
+    }
+    let mean_value = mean(samples)?;
+    let stderr = stderr_mean(samples)?;
+    let t = t_critical(finite_count - 1, level)?;
+    Some((mean_value - t * stderr, mean_value + t * stderr))
+}
+
+pub fn wilson_interval(successes: u64, trials: u64, level: f64) -> Option<(f64, f64)> {
+    if trials == 0 || successes > trials || !(0.0..1.0).contains(&level) {
+        return None;
+    }
+    let z = normsinv(0.5 + level / 2.0);
+    if !z.is_finite() {
+        return None;
+    }
+    let n = trials as f64;
+    let p = successes as f64 / n;
+    let z2 = z * z;
+    let denominator = 1.0 + z2 / n;
+    let centre = (p + z2 / (2.0 * n)) / denominator;
+    let margin = (z / denominator) * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    Some((
+        (centre - margin).clamp(0.0, 1.0),
+        (centre + margin).clamp(0.0, 1.0),
+    ))
+}
+
+pub fn bootstrap_ci(
+    samples: &[f64],
+    level: f64,
+    seed: u64,
+    resamples: usize,
+) -> Option<(f64, f64)> {
+    let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.is_empty() || resamples == 0 || !(0.0..1.0).contains(&level) {
+        return None;
+    }
+    let mut rng = crate::rng::SeededRng::new(seed);
+    let mut means = Vec::with_capacity(resamples);
+    for _ in 0..resamples {
+        let mut total = 0.0;
+        for _ in 0..finite.len() {
+            let index = (rng.next_u64() % finite.len() as u64) as usize;
+            total += finite[index];
+        }
+        means.push(total / finite.len() as f64);
+    }
+    let lower_p = (1.0 - level) / 2.0 * 100.0;
+    let upper_p = (1.0 - (1.0 - level) / 2.0) * 100.0;
+    Some((percentile(&means, lower_p)?, percentile(&means, upper_p)?))
+}
+
+pub fn correlation(xs: &[f64], ys: &[f64]) -> Option<f64> {
+    if xs.len() != ys.len() || xs.len() < 2 {
+        return None;
+    }
+    let pairs: Vec<(f64, f64)> = xs
+        .iter()
+        .zip(ys)
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .map(|(x, y)| (*x, *y))
+        .collect();
+    if pairs.len() < 2 {
+        return None;
+    }
+    let mean_x = pairs.iter().map(|(x, _)| x).sum::<f64>() / pairs.len() as f64;
+    let mean_y = pairs.iter().map(|(_, y)| y).sum::<f64>() / pairs.len() as f64;
+    let mut covariance = 0.0;
+    let (mut var_x, mut var_y) = (0.0, 0.0);
+    for (x, y) in &pairs {
+        covariance += (x - mean_x) * (y - mean_y);
+        var_x += (x - mean_x).powi(2);
+        var_y += (y - mean_y).powi(2);
+    }
+    if var_x <= 0.0 || var_y <= 0.0 {
+        return None;
+    }
+    let value = covariance / (var_x * var_y).sqrt();
+    if value.is_finite() {
+        Some(value.clamp(-1.0, 1.0))
+    } else {
+        None
+    }
+}
+
+pub fn mean_is_stable(samples: &[f64], relative_tolerance: f64) -> bool {
+    if !relative_tolerance.is_finite() || relative_tolerance < 0.0 {
+        return false;
+    }
+    let (Some(mean_value), Some(stderr)) = (mean(samples), stderr_mean(samples)) else {
+        return false;
+    };
+    if mean_value == 0.0 {
+        return stderr == 0.0;
+    }
+    stderr / mean_value.abs() <= relative_tolerance
+}
+
 pub fn mean(samples: &[f64]) -> Option<f64> {
     let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
@@ -210,6 +334,35 @@ mod tests {
         assert!(lo99 < lo && hi99 > hi);
         assert_eq!(confidence_interval(&samples, 1.0), None);
         assert_eq!(confidence_interval(&[1.0], 0.95), None);
+    }
+
+    #[test]
+    fn statistical_reliability_helpers() {
+        let samples: Vec<f64> = (0..=100).map(|v| v as f64).collect();
+        assert!((variance(&samples).unwrap() - 858.5).abs() < 0.01);
+        let (normal_lo, normal_hi) = confidence_interval(&samples, 0.95).unwrap();
+        let (t_lo, t_hi) = t_confidence_interval(&samples, 0.95).unwrap();
+        assert!(t_lo < normal_lo && t_hi > normal_hi);
+        let (boot_lo, boot_hi) = bootstrap_ci(&samples, 0.95, 42, 1000).unwrap();
+        assert!(boot_lo < 50.0 && boot_hi > 50.0);
+        assert_eq!(
+            bootstrap_ci(&samples, 0.95, 42, 1000),
+            bootstrap_ci(&samples, 0.95, 42, 1000)
+        );
+
+        let (w_lo, w_hi) = wilson_interval(50, 100, 0.95).unwrap();
+        assert!((w_lo - 0.4038).abs() < 0.002, "wilson lo {w_lo}");
+        assert!((w_hi - 0.5962).abs() < 0.002, "wilson hi {w_hi}");
+        assert_eq!(wilson_interval(0, 0, 0.95), None);
+
+        assert!((correlation(&[1.0, 2.0, 3.0], &[2.0, 4.0, 6.0]).unwrap() - 1.0).abs() < 1e-12);
+        assert!((correlation(&[1.0, 2.0, 3.0], &[6.0, 4.0, 2.0]).unwrap() + 1.0).abs() < 1e-12);
+        assert_eq!(correlation(&[1.0, 1.0], &[2.0, 3.0]), None);
+        assert_eq!(correlation(&[1.0], &[1.0, 2.0]), None);
+
+        assert!(mean_is_stable(&vec![10.0; 100], 0.01));
+        assert!(!mean_is_stable(&samples, 0.001));
+        assert!(!mean_is_stable(&samples, -1.0));
     }
 
     #[test]

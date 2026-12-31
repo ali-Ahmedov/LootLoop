@@ -435,6 +435,7 @@ pub fn solve_for_target(
         "seed": seed,
         "bracket": [a, b],
         "ci95": best_ci.map(|(lo, hi)| serde_json::json!([lo, hi])),
+        "ci95_method": "normal approximation (mean ± 1.96·stderr)",
     }))
 }
 
