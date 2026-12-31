@@ -53,6 +53,7 @@ pub struct ScenarioDef {
 pub struct RunResult {
     pub attempts_done: u64,
     pub grants_total: std::collections::BTreeMap<String, f64>,
+    pub inventory: std::collections::BTreeMap<String, f64>,
     pub final_state: std::collections::BTreeMap<String, Value>,
     pub stopped_by: Option<String>,
     pub samples: Vec<f64>,
@@ -72,7 +73,8 @@ pub fn validate_effect_targets(
             crate::sources::Effect::Add { variable, .. }
             | crate::sources::Effect::Subtract { variable, .. }
             | crate::sources::Effect::Multiply { variable, .. }
-            | crate::sources::Effect::Set { variable, .. } => variable,
+            | crate::sources::Effect::Set { variable, .. }
+            | crate::sources::Effect::SellItem { variable, .. } => variable,
             _ => return Ok(()),
         };
         match defs.iter().find(|d| &d.id == variable) {
@@ -162,6 +164,7 @@ pub fn run_scenario_cancellable(
         RunInnerOptions {
             cancel: Some(cancel),
             initial_state: None,
+            initial_inventory: None,
         },
     )
 }
@@ -170,6 +173,7 @@ pub fn run_scenario_cancellable(
 struct RunInnerOptions<'a> {
     cancel: Option<&'a std::sync::atomic::AtomicBool>,
     initial_state: Option<HashMap<String, Value>>,
+    initial_inventory: Option<std::collections::BTreeMap<String, f64>>,
 }
 
 fn run_scenario_inner(
@@ -197,12 +201,14 @@ fn run_scenario_inner(
             std::collections::BTreeMap::new();
         let mut samples = Vec::new();
         let mut final_state = std::collections::BTreeMap::new();
+        let mut inventory = std::collections::BTreeMap::new();
         for result in results {
             attempts_done += result.attempts_done;
             for (item, quantity) in &result.grants_total {
                 *grants_total.entry(item.clone()).or_insert(0.0) += quantity;
             }
             samples.extend(result.samples);
+            inventory = result.inventory.clone();
             final_state = result.final_state;
             if let Some(flag) = cancel
                 && flag.load(std::sync::atomic::Ordering::Relaxed)
@@ -213,6 +219,7 @@ fn run_scenario_inner(
         return Ok(RunResult {
             attempts_done,
             grants_total,
+            inventory,
             final_state,
             stopped_by: None,
             samples,
@@ -317,6 +324,8 @@ fn run_scenario_inner(
     };
 
     let empty_roll: HashMap<String, Value> = HashMap::new();
+    let mut inventory: std::collections::BTreeMap<String, f64> =
+        options.initial_inventory.unwrap_or_default();
     let mut grants_total: HashMap<String, f64> = HashMap::new();
     let mut samples: Vec<f64> = Vec::new();
     let mut attempts_done: u64 = 0;
@@ -365,8 +374,15 @@ fn run_scenario_inner(
             }
         }
 
-        let outcome = attempt_source(sources, &scenario.source_id, &ctx, &mut state, rng)
-            .map_err(|e| validation(&scenario.id, e.to_string()))?;
+        let outcome = attempt_source(
+            sources,
+            &scenario.source_id,
+            &ctx,
+            &mut state,
+            rng,
+            &mut inventory,
+        )
+        .map_err(|e| validation(&scenario.id, e.to_string()))?;
         attempts_done += 1;
         for (item, qty) in &outcome.grants {
             *grants_total.entry(item.clone()).or_insert(0.0) += qty;
@@ -378,6 +394,7 @@ fn run_scenario_inner(
                 ctx: &ctx,
                 rng,
                 depth: 0,
+                inventory: &mut inventory,
             };
             let mut update_grants: Vec<(String, f64)> = Vec::new();
             for def in defs {
@@ -480,6 +497,7 @@ fn run_scenario_inner(
     Ok(RunResult {
         attempts_done,
         grants_total: grants_total.into_iter().collect(),
+        inventory,
         final_state: state.into_iter().collect(),
         stopped_by,
         samples,
@@ -582,6 +600,7 @@ pub fn run_activity_sequence(
     }
     let mut results = Vec::with_capacity(steps.len());
     let mut carried_state: Option<HashMap<String, Value>> = None;
+    let mut carried_inventory: Option<std::collections::BTreeMap<String, f64>> = None;
     for step in steps {
         let mut step_scenario = template.clone();
         step_scenario.steps = Vec::new();
@@ -598,6 +617,7 @@ pub fn run_activity_sequence(
             RunInnerOptions {
                 cancel: None,
                 initial_state: carried_state.take(),
+                initial_inventory: carried_inventory.take(),
             },
         )?;
         carried_state = Some(
@@ -607,6 +627,7 @@ pub fn run_activity_sequence(
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         );
+        carried_inventory = Some(result.inventory.clone());
         results.push(result);
     }
     Ok(results)
@@ -1463,6 +1484,104 @@ mod tests {
                 &[],
                 HashMap::new(),
                 &mut rng,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn inventory_grant_sell_and_insufficient_errors() {
+        let mut hunt = chance_source(1.0);
+        hunt.id = "hunt".to_string();
+        hunt.outcomes = vec![
+            crate::sources::OutcomeDef {
+                id: "find".to_string(),
+                enabled: true,
+                condition: Some("success".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects: vec![Effect::GrantItem {
+                    item: "gem".to_string(),
+                    quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(2.0)),
+                }],
+            },
+            crate::sources::OutcomeDef {
+                id: "sell-one".to_string(),
+                enabled: true,
+                condition: Some("success".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects: vec![Effect::SellItem {
+                    item: "gem".to_string(),
+                    quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(1.0)),
+                    variable: "gold".to_string(),
+                    value: FormulaOrValue::literal(15.0),
+                }],
+            },
+        ];
+        let defs = vec![VariableDef::state("gold", VarKind::Number, Value::Num(0.0))];
+        let scenario = ScenarioDef {
+            id: "farm".to_string(),
+            name: String::new(),
+            source_id: "hunt".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(3.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[hunt.clone()],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.grants_total["gem"], 6.0);
+        assert_eq!(result.inventory["gem"], 3.0);
+        assert_eq!(result.final_state["gold"].as_num().unwrap(), 45.0);
+
+        let mut greedy = chance_source(1.0);
+        greedy.id = "greedy".to_string();
+        greedy.outcomes = vec![crate::sources::OutcomeDef {
+            id: "sell-three".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::SellItem {
+                item: "gem".to_string(),
+                quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(3.0)),
+                variable: "gold".to_string(),
+                value: FormulaOrValue::literal(15.0),
+            }],
+        }];
+        let greedy_scenario = ScenarioDef {
+            source_id: "greedy".to_string(),
+            attempts: Some(FormulaOrValue::literal(2.0)),
+            ..scenario.clone()
+        };
+        let mut rng = SeededRng::new(1);
+        assert!(
+            run_scenario(
+                &[greedy],
+                &greedy_scenario,
+                &defs,
+                &[],
+                HashMap::new(),
+                &mut rng
             )
             .is_err()
         );

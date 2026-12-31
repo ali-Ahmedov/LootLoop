@@ -56,6 +56,7 @@ export interface V2ScenarioReport {
   attempts_done: number;
   stopped_by: string | null;
   grants_total: Record<string, number>;
+  inventory?: Record<string, number>;
   final_state: Record<string, number | string | boolean>;
   samples: V2Samples | null;
 }

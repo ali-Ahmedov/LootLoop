@@ -584,6 +584,7 @@ fn run_command(
             "attempts_done": result.attempts_done,
             "stopped_by": result.stopped_by,
             "grants_total": result.grants_total,
+            "inventory": result.inventory,
             "final_state": final_state,
             "samples": samples_json,
         })

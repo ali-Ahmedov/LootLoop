@@ -209,6 +209,18 @@
         },
         {
           "properties": {
+            "type": { "const": "consume_item" }
+          },
+          "required": ["item", "quantity"]
+        },
+        {
+          "properties": {
+            "type": { "const": "sell_item" }
+          },
+          "required": ["item", "quantity", "variable", "value"]
+        },
+        {
+          "properties": {
             "type": { "const": "trigger_source" }
           },
           "required": ["source"]
@@ -216,7 +228,16 @@
       ],
       "properties": {
         "type": {
-          "enum": ["add", "subtract", "multiply", "set", "grant_item", "trigger_source"]
+          "enum": [
+            "add",
+            "subtract",
+            "multiply",
+            "set",
+            "grant_item",
+            "consume_item",
+            "sell_item",
+            "trigger_source"
+          ]
         },
         "variable": { "type": "string" },
         "value": { "$ref": "#/$defs/formulaOrValue" },

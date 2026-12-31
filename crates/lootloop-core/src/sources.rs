@@ -65,6 +65,16 @@ pub enum Effect {
         item: String,
         quantity: GrantQuantity,
     },
+    ConsumeItem {
+        item: String,
+        quantity: GrantQuantity,
+    },
+    SellItem {
+        item: String,
+        quantity: GrantQuantity,
+        variable: String,
+        value: FormulaOrValue,
+    },
     TriggerSource {
         source: String,
     },
@@ -395,9 +405,17 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 | Effect::Subtract { value, .. }
                 | Effect::Multiply { value, .. }
                 | Effect::Set { value, .. } => vec![value],
-                Effect::GrantItem { quantity, .. } => match quantity {
-                    GrantQuantity::Amount(field) => vec![field],
-                    GrantQuantity::Range { min, max } => vec![min, max],
+                Effect::GrantItem { quantity, .. } | Effect::ConsumeItem { quantity, .. } => {
+                    match quantity {
+                        GrantQuantity::Amount(field) => vec![field],
+                        GrantQuantity::Range { min, max } => vec![min, max],
+                    }
+                }
+                Effect::SellItem {
+                    quantity, value, ..
+                } => match quantity {
+                    GrantQuantity::Amount(field) => vec![field, value],
+                    GrantQuantity::Range { min, max } => vec![min, max, value],
                 },
                 Effect::TriggerSource { .. } => Vec::new(),
             };
@@ -461,8 +479,9 @@ pub fn attempt_source(
     ctx: &EvalContext,
     state: &mut HashMap<String, Value>,
     rng: &mut SeededRng,
+    inventory: &mut std::collections::BTreeMap<String, f64>,
 ) -> Result<AttemptOutcome> {
-    attempt_inner(sources, entry_id, ctx, state, rng, 0)
+    attempt_inner(sources, entry_id, ctx, state, rng, 0, inventory)
 }
 
 fn names_read_state(
@@ -1061,6 +1080,7 @@ fn attempt_inner(
     state: &mut HashMap<String, Value>,
     rng: &mut SeededRng,
     depth: usize,
+    inventory: &mut std::collections::BTreeMap<String, f64>,
 ) -> Result<AttemptOutcome> {
     if depth > MAX_TRIGGER_DEPTH {
         return Err(validation(
@@ -1272,12 +1292,16 @@ fn attempt_inner(
         ctx,
         rng,
         depth,
+        inventory,
     };
     let is_table = matches!(
         source.kind,
         SourceKind::WeightedSingle | SourceKind::IndependentRolls | SourceKind::MultipleWeighted
     );
     let mut grants: Vec<(String, f64)> = table_grants;
+    for (item, qty) in &grants {
+        *run.inventory.entry(item.clone()).or_insert(0.0) += qty;
+    }
     for outcome in &source.outcomes {
         if !outcome.enabled {
             continue;
@@ -1310,6 +1334,63 @@ pub(crate) struct AttemptRun<'a> {
     pub(crate) ctx: &'a EvalContext,
     pub(crate) rng: &'a mut SeededRng,
     pub(crate) depth: usize,
+    pub(crate) inventory: &'a mut std::collections::BTreeMap<String, f64>,
+}
+
+fn resolve_grant_quantity(
+    run: &mut AttemptRun,
+    source_id: &str,
+    state: &HashMap<String, Value>,
+    roll: &HashMap<String, Value>,
+    quantity: &GrantQuantity,
+) -> Result<f64> {
+    let ctx = run.ctx;
+    let qty = match quantity {
+        GrantQuantity::Amount(field) => eval_num(ctx, state, roll, source_id, field)?,
+        GrantQuantity::Range { min, max } => {
+            let lo = as_int(
+                eval_num(ctx, state, roll, source_id, min)?,
+                source_id,
+                "grant quantity min",
+            )?;
+            let hi = as_int(
+                eval_num(ctx, state, roll, source_id, max)?,
+                source_id,
+                "grant quantity max",
+            )?;
+            roll_integer_range(lo, hi, run.rng).map_err(|e| validation(source_id, e.to_string()))?
+                as f64
+        }
+    };
+    if !qty.is_finite() || qty < 0.0 {
+        return Err(validation(
+            source_id,
+            format!("quantity {qty} is negative or not finite"),
+        ));
+    }
+    Ok(qty)
+}
+
+fn consume_from_inventory(
+    run: &mut AttemptRun,
+    source_id: &str,
+    item: &str,
+    qty: f64,
+) -> Result<()> {
+    let held = run.inventory.get(item).copied().unwrap_or(0.0);
+    if qty > held {
+        return Err(validation(
+            source_id,
+            format!("insufficient {item}: have {held}, need {qty}"),
+        ));
+    }
+    let next = held - qty;
+    if next <= 0.0 {
+        run.inventory.remove(item);
+    } else {
+        run.inventory.insert(item.to_string(), next);
+    }
+    Ok(())
 }
 
 pub(crate) fn apply_effect(
@@ -1352,31 +1433,47 @@ pub(crate) fn apply_effect(
             Ok(())
         }
         Effect::GrantItem { item, quantity } => {
-            let qty = match quantity {
-                GrantQuantity::Amount(field) => eval_num(ctx, state, roll, source_id, field)?,
-                GrantQuantity::Range { min, max } => {
-                    let lo = as_int(
-                        eval_num(ctx, state, roll, source_id, min)?,
-                        source_id,
-                        "grant quantity min",
-                    )?;
-                    let hi = as_int(
-                        eval_num(ctx, state, roll, source_id, max)?,
-                        source_id,
-                        "grant quantity max",
-                    )?;
-                    roll_integer_range(lo, hi, run.rng)
-                        .map_err(|e| validation(source_id, e.to_string()))?
-                        as f64
-                }
-            };
-            if !qty.is_finite() || qty < 0.0 {
+            let qty = resolve_grant_quantity(run, source_id, state, roll, quantity)?;
+            *run.inventory.entry(item.clone()).or_insert(0.0) += qty;
+            grants.push((item.clone(), qty));
+            Ok(())
+        }
+        Effect::ConsumeItem { item, quantity } => {
+            let qty = resolve_grant_quantity(run, source_id, state, roll, quantity)?;
+            consume_from_inventory(run, source_id, item, qty)
+        }
+        Effect::SellItem {
+            item,
+            quantity,
+            variable,
+            value,
+        } => {
+            let qty = resolve_grant_quantity(run, source_id, state, roll, quantity)?;
+            let unit = eval_num(ctx, state, roll, source_id, value)?;
+            if !unit.is_finite() {
                 return Err(validation(
                     source_id,
-                    format!("grant quantity {qty} is negative or not finite"),
+                    format!("sell value {unit} is not finite"),
                 ));
             }
-            grants.push((item.clone(), qty));
+            consume_from_inventory(run, source_id, item, qty)?;
+            let current = state
+                .get(variable)
+                .and_then(|v| v.as_num())
+                .ok_or_else(|| {
+                    validation(
+                        source_id,
+                        format!("state variable {variable} has no numeric value"),
+                    )
+                })?;
+            let next = current + qty * unit;
+            if !next.is_finite() {
+                return Err(validation(
+                    source_id,
+                    format!("state variable {variable} result is not finite"),
+                ));
+            }
+            state.insert(variable.clone(), Value::Num(next));
             Ok(())
         }
         Effect::TriggerSource { source: target } => {
@@ -1387,6 +1484,7 @@ pub(crate) fn apply_effect(
                 state,
                 &mut *run.rng,
                 run.depth + 1,
+                run.inventory,
             )?;
             grants.extend(nested.grants);
             Ok(())
@@ -1491,7 +1589,15 @@ mod tests {
         let mut rng = SeededRng::new(42);
         let trials = 20_000;
         for _ in 0..trials {
-            attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+            attempt_source(
+                &sources,
+                "slime",
+                &ctx,
+                &mut state,
+                &mut rng,
+                &mut std::collections::BTreeMap::new(),
+            )
+            .unwrap();
         }
         let mean = state["xp"].as_num().unwrap() / trials as f64;
         assert!((3.6..=3.9).contains(&mean), "mean xp per attempt {mean}");
@@ -1555,7 +1661,15 @@ mod tests {
         let mut rng = SeededRng::new(7);
         let trials = 20_000;
         for _ in 0..trials {
-            attempt_source(&sources, "check", &ctx, &mut state, &mut rng).unwrap();
+            attempt_source(
+                &sources,
+                "check",
+                &ctx,
+                &mut state,
+                &mut rng,
+                &mut std::collections::BTreeMap::new(),
+            )
+            .unwrap();
         }
         let rate = state["wins"].as_num().unwrap() / trials as f64;
         assert!((0.42..=0.48).contains(&rate), "success rate {rate}");
@@ -1609,8 +1723,15 @@ mod tests {
             let mut rng = SeededRng::new(seed);
             let mut dropped_at = None;
             for attempt in 1..=20 {
-                let outcome =
-                    attempt_source(&sources, "gem-drop", &ctx, &mut state, &mut rng).unwrap();
+                let outcome = attempt_source(
+                    &sources,
+                    "gem-drop",
+                    &ctx,
+                    &mut state,
+                    &mut rng,
+                    &mut std::collections::BTreeMap::new(),
+                )
+                .unwrap();
                 if outcome.success {
                     dropped_at = Some(attempt);
                     break;
@@ -1636,7 +1757,15 @@ mod tests {
         )]);
         let mut state = num_state(&[("xp", 0.0)]);
         let mut rng = SeededRng::new(1);
-        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        let outcome = attempt_source(
+            &sources,
+            "slime",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+        )
+        .unwrap();
         assert!(outcome.skipped);
         assert!(!outcome.success);
         assert_eq!(state["xp"].as_num().unwrap(), 0.0);
@@ -1663,7 +1792,15 @@ mod tests {
         )]);
         let mut state = num_state(&[("xp", 0.0)]);
         let mut rng = SeededRng::new(1);
-        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        let outcome = attempt_source(
+            &sources,
+            "slime",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+        )
+        .unwrap();
         assert!(outcome.success);
         assert_eq!(state["xp"].as_num().unwrap(), 0.0);
     }
@@ -1721,8 +1858,15 @@ mod tests {
         let trials = 20_000;
         let mut sword_grants = 0f64;
         for _ in 0..trials {
-            let outcome =
-                attempt_source(&sources, "boss-table", &ctx, &mut state, &mut rng).unwrap();
+            let outcome = attempt_source(
+                &sources,
+                "boss-table",
+                &ctx,
+                &mut state,
+                &mut rng,
+                &mut std::collections::BTreeMap::new(),
+            )
+            .unwrap();
             assert!(outcome.success);
             for (item, qty) in &outcome.grants {
                 if item == "sword" {
@@ -2041,7 +2185,15 @@ mod tests {
         )]);
         let mut state = num_state(&[("xp", 0.0)]);
         let mut rng = SeededRng::new(4);
-        let outcome = attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).unwrap();
+        let outcome = attempt_source(
+            &sources,
+            "slime",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+        )
+        .unwrap();
         assert!(outcome.success);
         assert_eq!(outcome.grants, vec![("gem".to_string(), 1.0)]);
         let xp = state["xp"].as_num().unwrap();
@@ -2176,7 +2328,15 @@ mod tests {
         let ctx = ctx_with(vec![]);
         let mut state = HashMap::new();
         let mut rng = SeededRng::new(1);
-        let outcome = attempt_source(&sources, "t", &ctx, &mut state, &mut rng).unwrap();
+        let outcome = attempt_source(
+            &sources,
+            "t",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+        )
+        .unwrap();
         assert!(outcome.grants.is_empty());
         assert!(!outcome.success);
     }
@@ -2233,7 +2393,15 @@ mod tests {
         let ctx = ctx_with(defs.clone());
         let mut state = HashMap::new();
         let mut rng = SeededRng::new(1);
-        let outcome = attempt_source(&sources, "t", &ctx, &mut state, &mut rng).unwrap();
+        let outcome = attempt_source(
+            &sources,
+            "t",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+        )
+        .unwrap();
         assert_eq!(outcome.grants, vec![("ammo".to_string(), 3.0)]);
         assert_eq!(
             exact_table_expected_quantity(&sources, "t", "ammo", &defs, &ctx).unwrap(),
@@ -2248,6 +2416,16 @@ mod tests {
         let ctx = ctx_with(vec![]);
         let mut state = HashMap::new();
         let mut rng = SeededRng::new(1);
-        assert!(attempt_source(&sources, "slime", &ctx, &mut state, &mut rng).is_err());
+        assert!(
+            attempt_source(
+                &sources,
+                "slime",
+                &ctx,
+                &mut state,
+                &mut rng,
+                &mut std::collections::BTreeMap::new()
+            )
+            .is_err()
+        );
     }
 }

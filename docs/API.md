@@ -119,7 +119,14 @@ Exactly one of:
   target must be a `state` variable.
 - `{type: "grant_item", item, quantity}` — quantity is a
   formula-or-value amount or `{min, max}` formula range; must be a
-  non-negative integer.
+  non-negative integer. Grants add to both `grants_total`
+  (cumulative history) and the run's `inventory` (current holdings).
+- `{type: "consume_item", item, quantity}` — decrements
+  `inventory`; consuming more than held is an error.
+- `{type: "sell_item", item, quantity, variable, value}` —
+  decrements `inventory` by quantity (error if insufficient) and
+  adds `quantity × value` to the target state variable; `value` is
+  the per-unit price (formula-or-value).
 - `{type: "trigger_source", source}` — nested roll, depth ≤ 8;
   static trigger cycles are rejected at validation.
 

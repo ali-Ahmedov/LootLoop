@@ -419,7 +419,8 @@ impl EvalContext {
                                 texts.push(text.clone());
                             }
                         }
-                        Effect::GrantItem { quantity, .. } => match quantity {
+                        Effect::GrantItem { quantity, .. }
+                        | Effect::ConsumeItem { quantity, .. } => match quantity {
                             crate::sources::GrantQuantity::Amount(field) => {
                                 if let FormulaOrValue::Formula(text) = field {
                                     texts.push(text.clone());
@@ -433,6 +434,27 @@ impl EvalContext {
                                 }
                             }
                         },
+                        Effect::SellItem {
+                            quantity, value, ..
+                        } => {
+                            match quantity {
+                                crate::sources::GrantQuantity::Amount(field) => {
+                                    if let FormulaOrValue::Formula(text) = field {
+                                        texts.push(text.clone());
+                                    }
+                                }
+                                crate::sources::GrantQuantity::Range { min, max } => {
+                                    for field in [min, max] {
+                                        if let FormulaOrValue::Formula(text) = field {
+                                            texts.push(text.clone());
+                                        }
+                                    }
+                                }
+                            }
+                            if let FormulaOrValue::Formula(text) = value {
+                                texts.push(text.clone());
+                            }
+                        }
                         Effect::TriggerSource { .. } => {}
                     }
                 }
