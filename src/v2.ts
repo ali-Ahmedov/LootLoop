@@ -109,6 +109,37 @@ export function histogramBins(series: readonly number[], binCount = 10): Histogr
   return result;
 }
 
+export interface V2InspectorSummary {
+  entityDefs: string[];
+  entityCount: number;
+  subsystems: string[];
+}
+
+export function inspectV2Project(json: string): V2InspectorSummary | null {
+  try {
+    const parsed = JSON.parse(json) as {
+      project?: {
+        entity_defs?: Array<{ id?: unknown }>;
+        entity_instances?: unknown[];
+        subsystems?: Array<{ id?: unknown }>;
+      };
+    };
+    const project = parsed.project;
+    if (!project) return null;
+    return {
+      entityDefs: (project.entity_defs ?? []).flatMap((def) =>
+        typeof def.id === "string" ? [def.id] : [],
+      ),
+      entityCount: project.entity_instances?.length ?? 0,
+      subsystems: (project.subsystems ?? []).flatMap((sub) =>
+        typeof sub.id === "string" ? [sub.id] : [],
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function cancelV2Run(): Promise<boolean> {
   const raw = await invoke<unknown>("cancel_v2_run_command");
   return unwrapEnvelope<boolean>(raw);

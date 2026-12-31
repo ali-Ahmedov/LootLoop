@@ -7,6 +7,25 @@
   --muted: #6e6e6e;
   --line: #e3e3e3;
   --ink: #111111;
+  --accent: #2563eb;
+  --radius: 8px;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-blur: 10px;
+  --glass-border: rgba(17, 17, 17, 0.12);
+}
+
+.v2-inspector {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin: 10px 0;
+}
+
+.v2-inspector ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
 }
 
 * {

@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod comparison;
 pub mod contract;
 pub mod error;

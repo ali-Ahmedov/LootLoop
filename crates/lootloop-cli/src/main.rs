@@ -54,7 +54,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli explain <project.v2.json> --var NAME [--scenario ID]\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli explain <project.v2.json> --var NAME [--scenario ID]\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli agent-catalog\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -82,6 +82,7 @@ enum Command {
     Classify {
         path: String,
     },
+    AgentCatalog,
     Explain {
         path: String,
         scenario: Option<String>,
@@ -179,6 +180,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 return Err("--version takes no arguments".to_string());
             }
             return Ok(Command::Version);
+        }
+        "agent-catalog" => {
+            if args.len() != 1 {
+                return Err("agent-catalog takes no arguments".to_string());
+            }
+            return Ok(Command::AgentCatalog);
         }
         "schema" => {
             if args.len() != 1 {
@@ -1567,6 +1574,10 @@ fn main() -> ExitCode {
             path, scenario, variable1, values1, variable2, values2, track1, track2, *minimize1,
             *minimize2, *max_obj2, *seed, out,
         ),
+        Command::AgentCatalog => {
+            println!("{}", lootloop_api::agent::operation_catalog());
+            return ExitCode::from(EXIT_OK);
+        }
         Command::Schema => {
             println!("{SCHEMA_V2}");
             return ExitCode::from(EXIT_OK);

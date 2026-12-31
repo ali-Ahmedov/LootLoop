@@ -32,6 +32,7 @@ import {
   V2_PRESET_FILES,
   cancelV2Run,
   histogramBins,
+  inspectV2Project,
   runV2Scenario,
   validateV2Project,
   type V2RunReport,
@@ -1097,6 +1098,33 @@ function App() {
           </button>
         </div>
         <p>{V2_PRESET_DESCRIPTIONS[v2PresetFile]}</p>
+        {(() => {
+          const summary = inspectV2Project(v2Json);
+          if (!summary) return null;
+          return (
+            <div className="v2-inspector">
+              <strong>Model inspector</strong>
+              <p>
+                Entity definitions: {summary.entityDefs.length || "none"} · Instances:{" "}
+                {summary.entityCount} · Subsystems: {summary.subsystems.length || "none"}
+              </p>
+              {summary.entityDefs.length > 0 && (
+                <ul>
+                  {summary.entityDefs.map((id) => (
+                    <li key={id}>entity def: {id}</li>
+                  ))}
+                </ul>
+              )}
+              {summary.subsystems.length > 0 && (
+                <ul>
+                  {summary.subsystems.map((id) => (
+                    <li key={id}>subsystem: {id}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
         <label>
           Project JSON
           <textarea

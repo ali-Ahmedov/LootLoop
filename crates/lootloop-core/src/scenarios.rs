@@ -2529,13 +2529,16 @@ mod tests {
         .unwrap();
         assert_eq!(result.samples, vec![22.0]);
         let runtime = entities.borrow();
-        assert!(!runtime.contains("c2"));
-        assert!(runtime.contains("c3"));
+        assert!(
+            runtime.contains("c2"),
+            "caller runtime is untouched: each run clones entity state"
+        );
+        assert!(!runtime.contains("c3"));
         let c1 = runtime.instances["customer"]
             .iter()
             .find(|(id, _)| id == "c1")
             .unwrap();
-        assert_eq!(c1.1["spending"], Value::Num(15.0));
+        assert_eq!(c1.1["spending"], Value::Num(10.0));
     }
 
     #[test]

@@ -8,3 +8,4 @@ src/assets
 public
 src-tauri/icons
 fixtures
+benchmarks

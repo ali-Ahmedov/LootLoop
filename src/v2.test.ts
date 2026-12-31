@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { histogramBins } from "./v2";
+import { histogramBins, inspectV2Project } from "./v2";
 
 describe("histogramBins", () => {
   it("buckets a uniform series", () => {
@@ -22,5 +22,27 @@ describe("histogramBins", () => {
   it("returns no bins for empty or non-finite input", () => {
     expect(histogramBins([])).toEqual([]);
     expect(histogramBins([Number.NaN, Number.POSITIVE_INFINITY])).toEqual([]);
+  });
+});
+
+describe("inspectV2Project", () => {
+  it("summarizes entities and subsystems", () => {
+    const json = JSON.stringify({
+      project: {
+        entity_defs: [{ id: "customer" }, { id: "machine" }],
+        entity_instances: [{}, {}, {}],
+        subsystems: [{ id: "trading" }],
+      },
+    });
+    expect(inspectV2Project(json)).toEqual({
+      entityDefs: ["customer", "machine"],
+      entityCount: 3,
+      subsystems: ["trading"],
+    });
+  });
+
+  it("returns null for invalid JSON", () => {
+    expect(inspectV2Project("not json")).toBeNull();
+    expect(inspectV2Project("{}")).toBeNull();
   });
 });
