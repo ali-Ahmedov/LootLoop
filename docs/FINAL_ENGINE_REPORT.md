@@ -49,15 +49,19 @@ adaptive run-until-stable (api); classification levels incl.
 CONTRACTS_VALID; traces; provenance blocks; exact probabilities
 for supported cases with explicit Unsupported otherwise.
 
-Partial: units (validation of known-unit mismatches only, no
-runtime conversion); entity references (by string id, runtime
-checked; no typed ref values in formulas); subsystem contracts
-(required inputs only, no output/unit binding types); scheduler
-(attempt-clock only, no sub-attempt timestamps); streams
-(counter-derived seeds, not persistent substream objects);
+Partial: units (conversion-aware dimensional validation via
+declared unit defs; values stay plain numbers, conversions are
+authored in formulas); entity references (typed `reference`
+properties with integrity validation and ref-filtered aggregates;
+no reference-typed formula values); subsystem contracts
+(required inputs + declared outputs, no unit bindings); scheduler
+(attempt-clock with named domains; no sub-attempt timestamps);
+streams (counter-derived seeds, not persistent substream objects);
 optimization (single-objective bisection assumes monotonicity —
-bracket failure is reported, never silently returned);
-statistics (no adaptive-budget CLI, no rare-event machinery).
+bracket failure is reported, never silently returned; Pareto is
+max/max with an optional objective-2 constraint); statistics
+(adaptive budgets and rare-event Wilson estimation exist in the
+api; no importance sampling).
 
 Not implemented: entity collections mutation _during_ iteration
 semantics beyond sequential effects; continuous time/integration;
@@ -67,16 +71,16 @@ seed+config reproduction (documented as the replay contract).
 
 ## Limitation register
 
-| Limitation                                              | Why                               | Impact                                                      | Workaround                          | Blocks universality?      |
-| ------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------- | ----------------------------------- | ------------------------- |
-| Instances static shape, mutable values only via effects | Deliberate minimal semantics      | No dynamic membership except create/delete effects          | Use create/delete effects           | No                        |
-| No typed entity references in formulas                  | Variable system is scalar         | Cross-entity logic via aggregate vars + instance-id effects | Aggregate derived vars              | Partially                 |
-| Attempt-clock time                                      | Scheduler rides the attempt loop  | Sub-attempt timing not expressible                          | Model ticks as attempts (time_step) | No for current benchmarks |
-| Counters-derived RNG streams                            | Simplicity + isolation proof      | Stream sequence depends on per-stream roll count only       | Documented semantics                | No                        |
-| Units validation-only                                   | Full dimensional algebra is large | Compound units (m/s) untracked                              | Author conversions in formulas      | Partially                 |
-| Formula-step traces absent                              | Cost/benefit                      | Debugging deep formulas relies on errors/assertions         | track_events + samples              | No                        |
-| Max/max Pareto only                                     | Scope control                     | Minimize objectives need negation tricks                    | Track negated variables             | Partially                 |
-| No parallel simulation                                  | Determinism first                 | Throughput is serial                                        | Batch via repeated runs             | No                        |
+| Limitation                                           | Why                               | Impact                                                          | Workaround                          | Blocks universality?      |
+| ---------------------------------------------------- | --------------------------------- | --------------------------------------------------------------- | ----------------------------------- | ------------------------- |
+| Entity instances mutable via effects only            | Deliberate minimal semantics      | No per-instance formulas; mutation only through outcome effects | Compose effects                     | No                        |
+| Entity references are string ids, not formula values | Variable system is scalar         | Cross-entity logic via aggregate vars + instance-id effects     | Aggregate derived vars              | Partially                 |
+| Attempt-clock time                                   | Scheduler rides the attempt loop  | Sub-attempt timing not expressible                              | Model ticks as attempts (time_step) | No for current benchmarks |
+| Counters-derived RNG streams                         | Simplicity + isolation proof      | Stream sequence depends on per-stream roll count only           | Documented semantics                | No                        |
+| Units validation-only                                | Full dimensional algebra is large | Compound units (m/s) untracked                                  | Author conversions in formulas      | Partially                 |
+| Formula-step traces absent                           | Cost/benefit                      | Debugging deep formulas relies on errors/assertions             | track_events + samples              | No                        |
+| Max/max Pareto only                                  | Scope control                     | Minimize objectives need negation tricks                        | Track negated variables             | Partially                 |
+| No parallel simulation                               | Determinism first                 | Throughput is serial                                            | Batch via repeated runs             | No                        |
 
 ## Architecture decision records
 
@@ -122,9 +126,13 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD: 188 core + 46 api + 15 cli
+Full workspace suite green at HEAD: 196 core + 47 api + 15 cli
 (+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
-= 261 Rust tests, plus 27 frontend tests. Coverage includes
+= 270 Rust tests, plus 27 frontend tests. Coverage includes
+adversarial property tests (scheduler ordering over randomized
+schedules, transfer conservation/atomicity over 200 seeded
+cases, aggregate order-independence, metamorphic unused-definition
+invariance, distribution tail/moment checks against theory).
 core unit/integration tests incl. distribution moment checks,
 transaction rollback, scheduler ordering/caps, RNG stream
 isolation, aggregate freshness after mutation, solver/Pareto
