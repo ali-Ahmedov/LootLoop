@@ -30,6 +30,13 @@ all numbers are formula-based, simplified where noted):
   `30 * 1.15^(n-1)`, milestone-doubled output, and gacha pity
   (0.8%, +5pts/pull from 61, 100% at pull 80). Try:
   `lootloop-cli run fixtures/v2/presets/tidewater.v2.json --seed 42`
+- `balanced-loot-100.v2.json` — generated to spec: six rarities
+  (common→mythic), level cap 100, 40.0h to cap solved with the CLI
+  sweep (`minutes_per_level = 8 + 39.46·((level−1)/99)^1.4`, engine
+  sum over levels 1–99 = 2400.0 min), drop rates solved for a 35%
+  vendor-gold share at level 35 (normal 10.64%, elite 60%, boss 100%;
+  enemy mix 90/9/1 via d100). Try:
+  `lootloop-cli sweep fixtures/v2/presets/balanced-loot-100.v2.json --scenario measure-level --var level --values 1,25,50,75,99`
 - `emberdeep.v2.json` — roguelite attrition, *simplified to one act*:
   threat/power damage formulas with a per-run variance factor rolled
   on the first fight, camp heal, activity `steps` for the node
