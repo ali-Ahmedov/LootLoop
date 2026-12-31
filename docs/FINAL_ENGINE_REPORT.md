@@ -127,9 +127,9 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD: 201 core + 47 api + 15 cli
+Full workspace suite green at HEAD: 204 core + 48 api + 15 cli
 (+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
-= 275 Rust tests, plus 27 frontend tests. Coverage includes
+= 279 Rust tests, plus 27 frontend tests. Coverage includes
 adversarial property tests (scheduler ordering over randomized
 schedules, transfer conservation/atomicity over 200 seeded
 cases, aggregate order-independence, metamorphic unused-definition
