@@ -50,6 +50,26 @@ pub enum UpdateTrigger {
     Failure,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregateOp {
+    Sum,
+    Avg,
+    Min,
+    Max,
+    Count,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AggregateSpec {
+    pub entity: String,
+    #[serde(default)]
+    pub property: String,
+    pub op: AggregateOp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_property: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateUpdate {
     pub on: UpdateTrigger,
@@ -83,6 +103,8 @@ pub struct VariableDef {
     pub max: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<AggregateSpec>,
 }
 
 impl VariableDef {
@@ -102,6 +124,7 @@ impl VariableDef {
             min: None,
             max: None,
             unit: None,
+            aggregate: None,
         }
     }
 
@@ -121,6 +144,7 @@ impl VariableDef {
             min: None,
             max: None,
             unit: None,
+            aggregate: None,
         }
     }
 
@@ -140,6 +164,7 @@ impl VariableDef {
             min: None,
             max: None,
             unit: None,
+            aggregate: None,
         }
     }
 }
@@ -239,6 +264,7 @@ pub struct EvalContext {
     values: HashMap<String, Value>,
     curves: HashMap<String, Curve>,
     duplicate_id: Option<String>,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
 }
 
 fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()> {
@@ -296,6 +322,76 @@ impl EvalContext {
             values,
             curves,
             duplicate_id,
+            entities: HashMap::new(),
+        }
+    }
+
+    pub fn with_entities(mut self, entities: HashMap<String, Vec<HashMap<String, Value>>>) -> Self {
+        self.entities = entities;
+        self
+    }
+
+    fn compute_aggregate(&self, spec: &AggregateSpec) -> FormulaResult<Value> {
+        let instances = self.entities.get(&spec.entity).ok_or_else(|| {
+            FormulaError::UnknownName(format!(
+                "entity collection {} (no instances supplied)",
+                spec.entity
+            ))
+        })?;
+        let selected: Vec<&HashMap<String, Value>> = instances
+            .iter()
+            .filter(|instance| match &spec.filter_property {
+                None => true,
+                Some(prop) => instance.get(prop) == Some(&Value::Bool(true)),
+            })
+            .collect();
+        if spec.op == AggregateOp::Count {
+            return Ok(Value::Num(selected.len() as f64));
+        }
+        let mut values: Vec<f64> = Vec::new();
+        for instance in &selected {
+            match instance.get(&spec.property) {
+                Some(Value::Num(n)) => values.push(*n),
+                Some(other) => {
+                    return Err(FormulaError::TypeMismatch {
+                        expected: "number".to_string(),
+                        found: other.type_name().to_string(),
+                    });
+                }
+                None => {}
+            }
+        }
+        match spec.op {
+            AggregateOp::Sum => Ok(Value::Num(values.iter().sum())),
+            AggregateOp::Avg => {
+                if values.is_empty() {
+                    Err(FormulaError::TypeMismatch {
+                        expected: "at least one instance value".to_string(),
+                        found: "none".to_string(),
+                    })
+                } else {
+                    Ok(Value::Num(values.iter().sum::<f64>() / values.len() as f64))
+                }
+            }
+            AggregateOp::Min => values
+                .iter()
+                .copied()
+                .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.min(v))))
+                .map(Value::Num)
+                .ok_or_else(|| FormulaError::TypeMismatch {
+                    expected: "at least one instance value".to_string(),
+                    found: "none".to_string(),
+                }),
+            AggregateOp::Max => values
+                .iter()
+                .copied()
+                .fold(None::<f64>, |acc, v| Some(acc.map_or(v, |a| a.max(v))))
+                .map(Value::Num)
+                .ok_or_else(|| FormulaError::TypeMismatch {
+                    expected: "at least one instance value".to_string(),
+                    found: "none".to_string(),
+                }),
+            AggregateOp::Count => unreachable!(),
         }
     }
 
@@ -347,7 +443,23 @@ impl EvalContext {
             }
             match def.role {
                 VarRole::Derived => {
-                    if def.formula.is_none() {
+                    if def.aggregate.is_some() {
+                        if def.formula.is_some() {
+                            return Err(FormulaError::TypeMismatch {
+                                expected: format!(
+                                    "formula or aggregate (not both) for derived variable {}",
+                                    def.id
+                                ),
+                                found: "both present".to_string(),
+                            });
+                        }
+                        if def.default.is_some() {
+                            return Err(FormulaError::TypeMismatch {
+                                expected: format!("no default for derived variable {}", def.id),
+                                found: "default present".to_string(),
+                            });
+                        }
+                    } else if def.formula.is_none() {
                         return Err(FormulaError::TypeMismatch {
                             expected: format!("formula for derived variable {}", def.id),
                             found: "none".to_string(),
@@ -647,6 +759,18 @@ impl EvalContext {
             .defs
             .get(name)
             .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
+        if let Some(spec) = &def.aggregate {
+            let value = self.compute_aggregate(spec)?;
+            if !def.kind.matches(&value) {
+                return Err(FormulaError::TypeMismatch {
+                    expected: format!("{} variable {}", def.kind.type_name(), name),
+                    found: value.type_name().to_string(),
+                });
+            }
+            check_value_constraints(def, &value)?;
+            self.check_bounds(def, &value)?;
+            return Ok(value);
+        }
         let value = match def.role {
             VarRole::Derived => {
                 if visiting.borrow().len() > 512 {
@@ -696,6 +820,18 @@ impl EvalContext {
             .defs
             .get(name)
             .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
+        if let Some(spec) = &def.aggregate {
+            let value = self.compute_aggregate(spec)?;
+            if !def.kind.matches(&value) {
+                return Err(FormulaError::TypeMismatch {
+                    expected: format!("{} variable {}", def.kind.type_name(), name),
+                    found: value.type_name().to_string(),
+                });
+            }
+            check_value_constraints(def, &value)?;
+            self.check_bounds(def, &value)?;
+            return Ok(value);
+        }
         let value = match def.role {
             VarRole::Derived => {
                 if visiting.borrow().len() > 512 {
@@ -897,6 +1033,58 @@ mod tests {
         reset.reset_when = Some("success".to_string());
         let c = ctx(vec![reset], &[]);
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn aggregates_compute_over_entities() {
+        let mut total = VariableDef::derived("total_spending", VarKind::Number, "0");
+        total.formula = None;
+        total.aggregate = Some(AggregateSpec {
+            entity: "customer".to_string(),
+            property: "spending".to_string(),
+            op: AggregateOp::Sum,
+            filter_property: None,
+        });
+        let mut active = VariableDef::derived("active_count", VarKind::Number, "0");
+        active.formula = None;
+        active.aggregate = Some(AggregateSpec {
+            entity: "customer".to_string(),
+            property: String::new(),
+            op: AggregateOp::Count,
+            filter_property: Some("active".to_string()),
+        });
+        let mut avg = VariableDef::derived("avg_spending", VarKind::Number, "0");
+        avg.formula = None;
+        avg.aggregate = Some(AggregateSpec {
+            entity: "customer".to_string(),
+            property: "spending".to_string(),
+            op: AggregateOp::Avg,
+            filter_property: Some("active".to_string()),
+        });
+        let entities: HashMap<String, Vec<HashMap<String, Value>>> = [(
+            "customer".to_string(),
+            vec![
+                HashMap::from([
+                    ("spending".to_string(), Value::Num(10.0)),
+                    ("active".to_string(), Value::Bool(true)),
+                ]),
+                HashMap::from([
+                    ("spending".to_string(), Value::Num(20.0)),
+                    ("active".to_string(), Value::Bool(true)),
+                ]),
+                HashMap::from([
+                    ("spending".to_string(), Value::Num(99.0)),
+                    ("active".to_string(), Value::Bool(false)),
+                ]),
+            ],
+        )]
+        .into_iter()
+        .collect();
+        let c = ctx(vec![total, active, avg], &[]).with_entities(entities);
+        assert!(c.validate().is_ok());
+        assert_eq!(c.resolve("total_spending").unwrap(), Value::Num(129.0));
+        assert_eq!(c.resolve("active_count").unwrap(), Value::Num(2.0));
+        assert_eq!(c.resolve("avg_spending").unwrap(), Value::Num(15.0));
     }
 
     #[test]

@@ -15,17 +15,18 @@ formula strings.
 
 ## project
 
-| Field          | Type                                                                               | Notes                                                                                                                                              |
-| -------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `name`   | string                                                                             | required                                                                                                                                           |
-| `items[]`      | item                                                                               | see below                                                                                                                                          |
-| `categories[]` | `{id, name}`                                                                       | grouping for items                                                                                                                                 |
-| `variables[]`  | variable                                                                           | see below                                                                                                                                          |
-| `curves[]`     | curve                                                                              | lookup tables usable in formulas                                                                                                                   |
-| `sources[]`    | source                                                                             | what gets rolled                                                                                                                                   |
-| `profiles[]`   | `{id, name, inputs}`                                                               | reusable input sets                                                                                                                                |
-| `scenarios[]`  | scenario                                                                           | runnable definitions                                                                                                                               |
-| `assertions[]` | `{id, scenario_id, variable, stat?, percentile?, op, expected, tolerance?, seed?}` | bundled checks run by `lootloop-cli assert` without `--op`/`--expected`; `stat` defaults to `percentile` (50), `op` is `at-least`/`at-most`/`near` |
+| Field                                  | Type                                                                               | Notes                                                                                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `name`                           | string                                                                             | required                                                                                                                                           |
+| `items[]`                              | item                                                                               | see below                                                                                                                                          |
+| `categories[]`                         | `{id, name}`                                                                       | grouping for items                                                                                                                                 |
+| `variables[]`                          | variable                                                                           | see below                                                                                                                                          |
+| `curves[]`                             | curve                                                                              | lookup tables usable in formulas                                                                                                                   |
+| `sources[]`                            | source                                                                             | what gets rolled                                                                                                                                   |
+| `profiles[]`                           | `{id, name, inputs}`                                                               | reusable input sets                                                                                                                                |
+| `scenarios[]`                          | scenario                                                                           | runnable definitions                                                                                                                               |
+| `assertions[]`                         | `{id, scenario_id, variable, stat?, percentile?, op, expected, tolerance?, seed?}` | bundled checks run by `lootloop-cli assert` without `--op`/`--expected`; `stat` defaults to `percentile` (50), `op` is `at-least`/`at-most`/`near` |
+| `entity_defs[]` / `entity_instances[]` | entity type / instances                                                            | instance collections for aggregate variables (see entities)                                                                                        |
 
 ## item
 
@@ -161,6 +162,19 @@ Stop conditions end a run early: `{kind: "attempts", count}`,
 resolve on read), `{kind: "item_obtained", item, quantity}`.
 `track_variable` records that variable's numeric value after every
 attempt (the sample series behind report statistics and charts).
+
+## entities (collections)
+
+`project.entity_defs[]` declares reusable entity types with typed
+properties (`{id, kind, default}`); `project.entity_instances[]`
+holds instances (`{id, def_id, values}` — omitted properties take
+def defaults). A derived variable may replace `formula` with
+`aggregate: {entity, property, op: sum|avg|min|max|count,
+filter_property?}`: the aggregate computes over instances of that
+def (optionally only those whose boolean filter property is true)
+and is then usable in any formula. Instances are static per run in
+this version (no per-instance mutation effects yet); validation
+checks defs, instances, property kinds, and aggregate references.
 
 ## profile
 

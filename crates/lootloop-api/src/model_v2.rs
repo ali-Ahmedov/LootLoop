@@ -5,7 +5,7 @@ use lootloop_core::{
     CategoryV2, CoreError, EvalContext, FormulaOrValue, FormulaValue, ItemV2, OutcomeDef,
     ProjectV2, Result, SCHEMA_VERSION_V2, ScenarioDef, SeededRng, SourceDef, SourceKind, VarKind,
     VariableDef, curves_map, exact_expected_attempts_chance, exact_expected_roll_value,
-    exact_source_success_probability, merged_inputs, percentile, run_scenario, sample_mean,
+    exact_source_success_probability, merged_inputs, percentile, sample_mean,
 };
 
 #[derive(Debug, Deserialize)]
@@ -24,6 +24,18 @@ pub fn parse_project_v2(json: &str) -> Result<ProjectV2> {
         )));
     }
     Ok(envelope.project)
+}
+
+fn project_entities(
+    project: &ProjectV2,
+) -> std::collections::HashMap<String, Vec<std::collections::HashMap<String, FormulaValue>>> {
+    lootloop_core::entity_instances_map(&project.entity_defs, &project.entity_instances)
+}
+
+pub fn project_entity_instances(
+    project: &ProjectV2,
+) -> std::collections::HashMap<String, Vec<std::collections::HashMap<String, FormulaValue>>> {
+    project_entities(project)
 }
 
 fn exact_section(
@@ -104,11 +116,13 @@ fn scenario_report_inner(
 ) -> Result<serde_json::Value> {
     let curves = curves_map(&project.curves)?;
     let inputs = merged_inputs(scenario, &project.profiles)?;
-    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
+    let entities = project_entities(project);
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone())
+        .with_entities(entities.clone());
     let exact = exact_section(project, scenario, &ctx)?;
     let mut rng = SeededRng::new(seed);
     let run_result = match cancel {
-        Some(flag) => lootloop_core::run_scenario_cancellable(
+        Some(flag) => lootloop_core::run_scenario_cancellable_with_entities(
             &project.sources,
             scenario,
             &project.variables,
@@ -116,13 +130,15 @@ fn scenario_report_inner(
             curves.clone(),
             &mut rng,
             flag,
+            entities,
         ),
-        None => run_scenario(
+        None => lootloop_core::run_scenario_with_entities(
             &project.sources,
             scenario,
             &project.variables,
             &project.profiles,
             curves,
+            entities,
             &mut rng,
         ),
     }?;
@@ -197,10 +213,12 @@ fn scenario_report_multi_inner(
 ) -> Result<serde_json::Value> {
     let curves = curves_map(&project.curves)?;
     let inputs = merged_inputs(scenario, &project.profiles)?;
-    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone());
+    let entities = project_entities(project);
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone())
+        .with_entities(entities.clone());
     let exact = exact_section(project, scenario, &ctx)?;
     let results = match cancel {
-        Some(flag) => lootloop_core::run_repeated_cancellable(
+        Some(flag) => lootloop_core::run_repeated_cancellable_with_entities(
             &project.sources,
             scenario,
             &project.variables,
@@ -208,14 +226,16 @@ fn scenario_report_multi_inner(
             curves,
             lootloop_core::RepeatedRuns { base_seed, runs },
             flag,
+            entities,
         ),
-        None => lootloop_core::run_repeated(
+        None => lootloop_core::run_repeated_with_entities(
             &project.sources,
             scenario,
             &project.variables,
             &project.profiles,
             curves,
             lootloop_core::RepeatedRuns { base_seed, runs },
+            entities,
         ),
     }?;
     let mut totals: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
@@ -327,12 +347,13 @@ pub fn solve_for_target(
             .inputs
             .insert(variable.to_string(), FormulaValue::Num(value));
         let mut rng = SeededRng::new(seed);
-        let result = run_scenario(
+        let result = lootloop_core::run_scenario_with_entities(
             &project.sources,
             &trial,
             &project.variables,
             &project.profiles,
             curves.clone(),
+            project_entities(project),
             &mut rng,
         )?;
         let statistic = match use_percentile {
@@ -438,12 +459,13 @@ pub fn run_preset_assertions(
         let mut tracked_scenario = scenario.clone();
         tracked_scenario.track_variable = Some(assertion.variable.clone());
         let mut rng = SeededRng::new(assertion.seed.unwrap_or(base_seed));
-        let result = run_scenario(
+        let result = lootloop_core::run_scenario_with_entities(
             &project.sources,
             &tracked_scenario,
             &project.variables,
             &project.profiles,
             curves.clone(),
+            project_entities(project),
             &mut rng,
         )?;
         let op = match assertion.op.as_str() {
@@ -610,6 +632,8 @@ pub fn migrate_v1_project_with_report(
             })
             .collect(),
         assertions: Vec::new(),
+        entity_defs: Vec::new(),
+        entity_instances: Vec::new(),
     };
     (project, warnings)
 }
@@ -621,6 +645,7 @@ pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
         std::collections::HashMap::new(),
         curves_map(&project.curves).unwrap_or_default(),
     )
+    .with_entities(project_entities(project))
     .validate();
     levels.insert(
         "FORMULA_VALID".to_string(),
@@ -722,6 +747,104 @@ pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
     }))
 }
 
+fn validate_entities(project: &ProjectV2) -> Result<()> {
+    let mut def_ids: Vec<&str> = Vec::new();
+    for (i, def) in project.entity_defs.iter().enumerate() {
+        if def_ids.contains(&def.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "project.entity_defs[{i}].id: duplicate entity def id {}",
+                def.id
+            )));
+        }
+        def_ids.push(&def.id);
+        let mut prop_ids: Vec<&str> = Vec::new();
+        for prop in &def.properties {
+            if prop_ids.contains(&prop.id.as_str()) {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_defs[{i}].properties: duplicate property {} on {}",
+                    prop.id, def.id
+                )));
+            }
+            prop_ids.push(&prop.id);
+            if !prop.kind.matches(&prop.default) {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_defs[{i}].properties: property {} default does not match its kind on {}",
+                    prop.id, def.id
+                )));
+            }
+        }
+    }
+    let mut instance_ids: Vec<&str> = Vec::new();
+    for (i, instance) in project.entity_instances.iter().enumerate() {
+        if instance_ids.contains(&instance.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "project.entity_instances[{i}].id: duplicate entity instance id {}",
+                instance.id
+            )));
+        }
+        instance_ids.push(&instance.id);
+        let Some(def) = project.entity_defs.iter().find(|d| d.id == instance.def_id) else {
+            return Err(CoreError::Validation(format!(
+                "project.entity_instances[{i}].def_id: instance {} references unknown entity def {}",
+                instance.id, instance.def_id
+            )));
+        };
+        for (key, value) in &instance.values {
+            let Some(prop) = def.properties.iter().find(|p| &p.id == key) else {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_instances[{i}].values: instance {} sets unknown property {key} on {}",
+                    instance.id, def.id
+                )));
+            };
+            if !prop.kind.matches(value) {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_instances[{i}].values: instance {} property {key} does not match its kind",
+                    instance.id
+                )));
+            }
+        }
+    }
+    for (i, variable) in project.variables.iter().enumerate() {
+        if let Some(spec) = &variable.aggregate {
+            let Some(def) = project.entity_defs.iter().find(|d| d.id == spec.entity) else {
+                return Err(CoreError::Validation(format!(
+                    "project.variables[{i}].aggregate.entity: variable {} references unknown entity def {}",
+                    variable.id, spec.entity
+                )));
+            };
+            if spec.op != lootloop_core::AggregateOp::Count {
+                let Some(prop) = def.properties.iter().find(|p| p.id == spec.property) else {
+                    return Err(CoreError::Validation(format!(
+                        "project.variables[{i}].aggregate.property: variable {} references unknown property {} on {}",
+                        variable.id, spec.property, spec.entity
+                    )));
+                };
+                if prop.kind != lootloop_core::VarKind::Number {
+                    return Err(CoreError::Validation(format!(
+                        "project.variables[{i}].aggregate.property: variable {} aggregates non-numeric property {}",
+                        variable.id, spec.property
+                    )));
+                }
+            }
+            if let Some(filter) = &spec.filter_property {
+                let Some(prop) = def.properties.iter().find(|p| &p.id == filter) else {
+                    return Err(CoreError::Validation(format!(
+                        "project.variables[{i}].aggregate.filter_property: variable {} references unknown filter property {filter} on {}",
+                        variable.id, spec.entity
+                    )));
+                };
+                if prop.kind != lootloop_core::VarKind::Bool {
+                    return Err(CoreError::Validation(format!(
+                        "project.variables[{i}].aggregate.filter_property: variable {} filter property {filter} is not boolean",
+                        variable.id
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     lootloop_core::validate_sources(&project.sources)?;
     curves_map(&project.curves)?;
@@ -730,8 +853,10 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
         std::collections::HashMap::new(),
         std::collections::HashMap::new(),
     )
+    .with_entities(project_entities(project))
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
+    validate_entities(project)?;
     lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
     for (i, scenario) in project.scenarios.iter().enumerate() {
         if !project.sources.iter().any(|s| s.id == scenario.source_id) {
@@ -1392,6 +1517,49 @@ mod tests {
             classified["levels"]["FORMULA_VALID"]["passed"],
             serde_json::json!(false)
         );
+    }
+
+    #[test]
+    fn entities_aggregate_through_report() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "entities-test", "name": "Entities", "items": [], "categories": [],
+            "variables": [
+              {"id": "total_spending", "name": "Total", "label": "Total", "role": "derived",
+               "kind": "number",
+               "aggregate": {"entity": "customer", "property": "spending", "op": "sum"}}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "tick", "name": "Tick", "kind": "chance", "probability": 1, "outcomes": []}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "measure", "name": "Measure", "source_id": "tick", "attempts": 1,
+               "track_variable": "total_spending", "stop_conditions": []}
+            ],
+            "assertions": [],
+            "entity_defs": [
+              {"id": "customer", "name": "Customer", "properties": [
+                {"id": "spending", "kind": "number", "default": 0},
+                {"id": "active", "kind": "boolean", "default": true}
+              ]}
+            ],
+            "entity_instances": [
+              {"id": "c1", "def_id": "customer", "values": {"spending": 10}},
+              {"id": "c2", "def_id": "customer", "values": {"spending": 20, "active": false}},
+              {"id": "c3", "def_id": "customer", "values": {"spending": 5}}
+            ]
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        assert!(validate_project_v2(&project).is_ok());
+        let report = scenario_report(&project, &project.scenarios[0], 1).unwrap();
+        assert_eq!(report["samples"]["mean"], serde_json::json!(35.0));
+        let mut broken = project.clone();
+        broken.entity_instances[0].def_id = "nope".to_string();
+        assert!(validate_project_v2(&broken).is_err());
     }
 
     #[test]

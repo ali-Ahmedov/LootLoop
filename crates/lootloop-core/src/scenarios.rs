@@ -167,6 +167,90 @@ pub fn run_scenario_cancellable(
             initial_state: None,
             initial_inventory: None,
             cancel_partial: false,
+            entities: None,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_scenario_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    rng: &mut SeededRng,
+) -> Result<RunResult> {
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions {
+            cancel: None,
+            initial_state: None,
+            initial_inventory: None,
+            cancel_partial: false,
+            entities: Some(entities),
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_scenario_cancellable_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+    cancel: &std::sync::atomic::AtomicBool,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+) -> Result<RunResult> {
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions {
+            cancel: Some(cancel),
+            initial_state: None,
+            initial_inventory: None,
+            cancel_partial: false,
+            entities: Some(entities),
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_scenario_cancellable_partial_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+    cancel: &std::sync::atomic::AtomicBool,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+) -> Result<RunResult> {
+    run_scenario_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        rng,
+        RunInnerOptions {
+            cancel: Some(cancel),
+            initial_state: None,
+            initial_inventory: None,
+            cancel_partial: true,
+            entities: Some(entities),
         },
     )
 }
@@ -192,6 +276,7 @@ pub fn run_scenario_cancellable_partial(
             initial_state: None,
             initial_inventory: None,
             cancel_partial: true,
+            entities: None,
         },
     )
 }
@@ -202,6 +287,7 @@ struct RunInnerOptions<'a> {
     initial_state: Option<HashMap<String, Value>>,
     initial_inventory: Option<std::collections::BTreeMap<String, f64>>,
     cancel_partial: bool,
+    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
 }
 
 fn run_scenario_inner(
@@ -215,13 +301,14 @@ fn run_scenario_inner(
 ) -> Result<RunResult> {
     let cancel = options.cancel;
     if !scenario.steps.is_empty() && options.initial_state.is_none() {
-        let results = run_activity_sequence(
+        let results = run_activity_sequence_inner(
             sources,
             scenario,
             &scenario.steps.clone(),
             defs,
             profiles,
             curves,
+            options.entities.clone(),
             rng,
         )?;
         let mut attempts_done = 0u64;
@@ -264,7 +351,8 @@ fn run_scenario_inner(
         });
     }
     let inputs = merged_inputs(scenario, profiles)?;
-    let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
+    let ctx = EvalContext::new(defs.to_vec(), inputs, curves)
+        .with_entities(options.entities.clone().unwrap_or_default());
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
     crate::sources::validate_sources(sources)
@@ -560,7 +648,54 @@ pub fn run_repeated(
     curves: HashMap<String, crate::formula::Curve>,
     params: RepeatedRuns,
 ) -> Result<Vec<RunResult>> {
-    run_repeated_inner(sources, scenario, defs, profiles, curves, params, None)
+    run_repeated_inner(
+        sources, scenario, defs, profiles, curves, params, None, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_repeated_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    params: RepeatedRuns,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+) -> Result<Vec<RunResult>> {
+    run_repeated_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        params,
+        None,
+        Some(entities),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_repeated_cancellable_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    params: RepeatedRuns,
+    cancel: &std::sync::atomic::AtomicBool,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+) -> Result<Vec<RunResult>> {
+    run_repeated_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        params,
+        Some(cancel),
+        Some(entities),
+    )
 }
 
 pub fn run_repeated_cancellable(
@@ -580,9 +715,11 @@ pub fn run_repeated_cancellable(
         curves,
         params,
         Some(cancel),
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_repeated_inner(
     sources: &[SourceDef],
     scenario: &ScenarioDef,
@@ -591,6 +728,7 @@ fn run_repeated_inner(
     curves: HashMap<String, crate::formula::Curve>,
     params: RepeatedRuns,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
 ) -> Result<Vec<RunResult>> {
     let RepeatedRuns { base_seed, runs } = params;
     if runs == 0 {
@@ -602,18 +740,21 @@ fn run_repeated_inner(
     let mut results = Vec::with_capacity(runs as usize);
     for index in 0..runs {
         let mut rng = SeededRng::new(base_seed.wrapping_add(index));
-        let result = match cancel {
-            Some(flag) => run_scenario_cancellable(
-                sources,
-                scenario,
-                defs,
-                profiles,
-                curves.clone(),
-                &mut rng,
-                flag,
-            )?,
-            None => run_scenario(sources, scenario, defs, profiles, curves.clone(), &mut rng)?,
-        };
+        let result = run_scenario_inner(
+            sources,
+            scenario,
+            defs,
+            profiles,
+            curves.clone(),
+            &mut rng,
+            RunInnerOptions {
+                cancel,
+                initial_state: None,
+                initial_inventory: None,
+                cancel_partial: false,
+                entities: entities.clone(),
+            },
+        )?;
         results.push(result);
     }
     Ok(results)
@@ -632,6 +773,20 @@ pub fn run_activity_sequence(
     defs: &[VariableDef],
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
+    rng: &mut SeededRng,
+) -> Result<Vec<RunResult>> {
+    run_activity_sequence_inner(sources, template, steps, defs, profiles, curves, None, rng)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_activity_sequence_inner(
+    sources: &[SourceDef],
+    template: &ScenarioDef,
+    steps: &[ActivityStep],
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
     rng: &mut SeededRng,
 ) -> Result<Vec<RunResult>> {
     if steps.is_empty() {
@@ -661,6 +816,7 @@ pub fn run_activity_sequence(
                 initial_state: carried_state.take(),
                 initial_inventory: carried_inventory.take(),
                 cancel_partial: false,
+                entities: entities.clone(),
             },
         )?;
         carried_state = Some(
@@ -701,6 +857,39 @@ pub fn run_sweep(
     curves: HashMap<String, crate::formula::Curve>,
     spec: &SweepSpec,
 ) -> Result<Vec<SweepRow>> {
+    run_sweep_inner(sources, scenario, defs, profiles, curves, spec, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_sweep_with_entities(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    spec: &SweepSpec,
+    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+) -> Result<Vec<SweepRow>> {
+    run_sweep_inner(
+        sources,
+        scenario,
+        defs,
+        profiles,
+        curves,
+        spec,
+        Some(entities),
+    )
+}
+
+fn run_sweep_inner(
+    sources: &[SourceDef],
+    scenario: &ScenarioDef,
+    defs: &[VariableDef],
+    profiles: &[ProfileDef],
+    curves: HashMap<String, crate::formula::Curve>,
+    spec: &SweepSpec,
+    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
+) -> Result<Vec<SweepRow>> {
     match defs.iter().find(|d| d.id == spec.variable) {
         Some(def) if def.role == VarRole::Input => {}
         Some(def) => {
@@ -726,13 +915,20 @@ pub fn run_sweep(
             .inputs
             .insert(spec.variable.clone(), value.clone());
         let mut rng = SeededRng::new(spec.base_seed.wrapping_add(index as u64));
-        let result = run_scenario(
+        let result = run_scenario_inner(
             sources,
             &row_scenario,
             defs,
             profiles,
             curves.clone(),
             &mut rng,
+            RunInnerOptions {
+                cancel: None,
+                initial_state: None,
+                initial_inventory: None,
+                cancel_partial: false,
+                entities: entities.clone(),
+            },
         )?;
         rows.push(SweepRow {
             value: value.clone(),

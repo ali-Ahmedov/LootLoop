@@ -46,8 +46,9 @@ pub use formula::{
 };
 pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use model_v2::{
-    CategoryV2, CurveDef, CurvePoint, ItemPropertyValue, ItemV2, PresetAssertion, ProfileDef,
-    ProjectV2, SCHEMA_VERSION_V2, curves_map, evaluate_item_property,
+    CategoryV2, CurveDef, CurvePoint, EntityDef, EntityInstanceDef, EntityPropertyDef,
+    ItemPropertyValue, ItemV2, PresetAssertion, ProfileDef, ProjectV2, SCHEMA_VERSION_V2,
+    curves_map, entity_instances_map, evaluate_item_property,
 };
 pub use ranges::{
     roll_chance, roll_decimal_range, roll_exponential, roll_integer_range, roll_normal,
@@ -56,8 +57,11 @@ pub use ranges::{
 pub use rng::SeededRng;
 pub use scenarios::{
     ActivityStep, RepeatedRuns, RunResult, ScenarioDef, StopCondition, SweepRow, SweepSpec,
-    merged_inputs, run_activity_sequence, run_repeated, run_repeated_cancellable, run_scenario,
-    run_scenario_cancellable, run_scenario_cancellable_partial, run_sweep, validate_effect_targets,
+    merged_inputs, run_activity_sequence, run_repeated, run_repeated_cancellable,
+    run_repeated_cancellable_with_entities, run_repeated_with_entities, run_scenario,
+    run_scenario_cancellable, run_scenario_cancellable_partial,
+    run_scenario_cancellable_partial_with_entities, run_scenario_cancellable_with_entities,
+    run_scenario_with_entities, run_sweep, run_sweep_with_entities, validate_effect_targets,
 };
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{
@@ -72,6 +76,6 @@ pub use sources::{
 pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;
 pub use variables::{
-    EvalContext, FormulaOrValue, RESERVED_NAMES, UpdateTrigger, VarKind, VarRole, VariableDef,
-    is_valid_identifier,
+    AggregateOp, AggregateSpec, EvalContext, FormulaOrValue, RESERVED_NAMES, UpdateTrigger,
+    VarKind, VarRole, VariableDef, is_valid_identifier,
 };

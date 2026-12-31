@@ -22,14 +22,15 @@ pub use lootloop_core::{
     exact_source_success_probability, exact_success_probability, exact_table_expected_quantity,
     exact_table_item_probability, is_valid_identifier, merged_inputs, percentile, roll_chance,
     roll_decimal_range, roll_dice, roll_integer_range, run_activity_sequence, run_repeated,
-    run_scenario, run_scenario_cancellable_partial, run_sweep, sample_mean, stddev, stderr_mean,
-    validate_effect_targets, validate_sources,
+    run_scenario, run_scenario_cancellable_partial, run_scenario_cancellable_partial_with_entities,
+    run_scenario_with_entities, run_sweep, run_sweep_with_entities, sample_mean, stddev,
+    stderr_mean, validate_effect_targets, validate_sources,
 };
 pub use model_v2::{
     classify_project, migrate_v1_json, migrate_v1_json_with_report, migrate_v1_project,
-    migrate_v1_project_with_report, parse_project_v2, run_preset_assertions, scenario_report,
-    scenario_report_cancellable, scenario_report_multi, scenario_report_multi_cancellable,
-    solve_for_target, validate_project_v2,
+    migrate_v1_project_with_report, parse_project_v2, project_entity_instances,
+    run_preset_assertions, scenario_report, scenario_report_cancellable, scenario_report_multi,
+    scenario_report_multi_cancellable, solve_for_target, validate_project_v2,
 };
 pub use simulation::{
     ExactItemSummary, ExactOutcomeSummary, ExactSummary, SimulationApiRequest, SimulationResult,

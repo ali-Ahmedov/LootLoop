@@ -74,6 +74,30 @@ fn default_assert_stat() -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityPropertyDef {
+    pub id: String,
+    pub kind: crate::variables::VarKind,
+    pub default: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityDef {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub properties: Vec<EntityPropertyDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EntityInstanceDef {
+    pub id: String,
+    pub def_id: String,
+    #[serde(default)]
+    pub values: HashMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectV2 {
     pub id: String,
     pub name: String,
@@ -93,9 +117,38 @@ pub struct ProjectV2 {
     pub scenarios: Vec<ScenarioDef>,
     #[serde(default)]
     pub assertions: Vec<PresetAssertion>,
+    #[serde(default)]
+    pub entity_defs: Vec<EntityDef>,
+    #[serde(default)]
+    pub entity_instances: Vec<EntityInstanceDef>,
 }
 
 pub const SCHEMA_VERSION_V2: u32 = 2;
+
+pub fn entity_instances_map(
+    defs: &[EntityDef],
+    instances: &[EntityInstanceDef],
+) -> HashMap<String, Vec<HashMap<String, Value>>> {
+    let mut map: HashMap<String, Vec<HashMap<String, Value>>> = HashMap::new();
+    for def in defs {
+        map.insert(def.id.clone(), Vec::new());
+    }
+    for instance in instances {
+        let Some(def) = defs.iter().find(|d| d.id == instance.def_id) else {
+            continue;
+        };
+        let mut values: HashMap<String, Value> = def
+            .properties
+            .iter()
+            .map(|prop| (prop.id.clone(), prop.default.clone()))
+            .collect();
+        for (key, value) in &instance.values {
+            values.insert(key.clone(), value.clone());
+        }
+        map.entry(instance.def_id.clone()).or_default().push(values);
+    }
+    map
+}
 
 pub fn evaluate_item_property(
     item: &ItemV2,

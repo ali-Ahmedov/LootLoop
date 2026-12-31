@@ -2,8 +2,9 @@ use std::process::ExitCode;
 
 use lootloop_api::{
     EvalContext, ProjectV2, SweepSpec, curves_map, exact_source_success_probability, merged_inputs,
-    parse_project_v2, percentile, run_scenario, run_scenario_cancellable_partial, run_sweep,
-    sample_mean,
+    parse_project_v2, percentile, project_entity_instances,
+    run_scenario_cancellable_partial_with_entities, run_scenario_with_entities,
+    run_sweep_with_entities, sample_mean,
 };
 use lootloop_core::{FormulaValue, SeededRng};
 
@@ -690,7 +691,7 @@ fn run_command(
         return emit(out, report.to_string());
     }
     let mut rng = SeededRng::new(seed);
-    let result = run_scenario_cancellable_partial(
+    let result = run_scenario_cancellable_partial_with_entities(
         &project.sources,
         &scenario,
         &project.variables,
@@ -698,6 +699,7 @@ fn run_command(
         curves,
         &mut rng,
         &CANCEL_FLAG,
+        project_entity_instances(&project),
     )
     .map_err(map_core)?;
     let cancelled = result.stopped_by.as_deref() == Some("cancelled");
@@ -908,13 +910,14 @@ fn sweep_command(
         values: values.iter().map(|v| FormulaValue::Num(*v)).collect(),
         base_seed: seed,
     };
-    let rows = run_sweep(
+    let rows = run_sweep_with_entities(
         &project.sources,
         &scenario,
         &project.variables,
         &project.profiles,
         curves,
         &spec,
+        project_entity_instances(&project),
     )
     .map_err(map_core)?;
     let row_json: Vec<serde_json::Value> = rows
@@ -1034,12 +1037,13 @@ fn assert_command(
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
     let mut rng = SeededRng::new(seed);
-    let result = run_scenario(
+    let result = run_scenario_with_entities(
         &project.sources,
         &scenario,
         &project.variables,
         &project.profiles,
         curves,
+        project_entity_instances(&project),
         &mut rng,
     )
     .map_err(map_core)?;
@@ -1091,12 +1095,13 @@ fn compare_command(
     let run_one = |project: &ProjectV2, scenario: &lootloop_api::ScenarioDef| {
         let curves = curves_map(&project.curves).map_err(|e| (EXIT_VALIDATION, e.to_string()))?;
         let mut rng = SeededRng::new(seed);
-        run_scenario(
+        run_scenario_with_entities(
             &project.sources,
             scenario,
             &project.variables,
             &project.profiles,
             curves,
+            project_entity_instances(project),
             &mut rng,
         )
         .map_err(map_core)
