@@ -127,9 +127,9 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD: 205 core + 53 api + 15 cli
-(+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
-= 285 Rust tests, plus 29 frontend tests. Coverage includes
+Full workspace suite green at HEAD: 205 core + 54 api + 2 mcp +
+15 cli (+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
+= 288 Rust tests, plus 29 frontend tests. Coverage includes
 adversarial property tests (scheduler ordering over randomized
 schedules, transfer conservation/atomicity over 200 seeded
 cases, aggregate order-independence, metamorphic unused-definition
@@ -202,6 +202,31 @@ The engine stayed frozen; the agent layer landed beside it:
   V2 panel (entity defs/instances/subsystems from the loaded
   model). Full conversation workspace, graph visualization, and
   chart suite remain future work on top of these tokens.
+
+## Agent-first phase (after freeze, 2026-12-31)
+
+Engine architecture stayed frozen. Added beside it:
+
+- **MCP server** (`lootloop-mcp`, stdio JSON-RPC): 12 tools over
+  the agent catalog, approval-gated apply, disk-persisted
+  sessions surviving restarts, model-version conflicts as
+  structured errors. Verified by protocol-level tests plus a
+  raw stdio smoke (initialize/tools/list).
+- **Orchestration** (`lootloop-api/src/agent.rs`):
+  `ModelingProvider` trait + `ScriptedProvider` + `run_workflow`
+  with approval gates; the end-to-end test executes the
+  reference workflow (baseline → add south stock/staffing →
+  premium price → compare 200-run mean cash → audit trail).
+- **Experimentation:** proposals are candidate branches —
+  baseline project is never mutated until an approved apply;
+  versions identify exact baselines/candidates in reports.
+- **UI (adjustable tokens only):** CSS variables for glass
+  surfaces (`--glass-bg/-blur/-border`, `--accent`, `--radius`)
+  ready for design-repo restyling; V2 panel gained a model
+  inspector and a guided agent-workflow panel (validate/run/
+  explain/propose/approve over Tauri agent commands) sharing
+  the same session/version state. No full conversation/graph
+  workspace yet — deliberately deferred to design direction.
 
 ## Verdict
 
