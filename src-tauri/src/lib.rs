@@ -2,7 +2,7 @@ mod store;
 
 use lootloop_api::{
     ApiEnvelope, ApiError, Assertion, AssertionResult, CompareApiRequest, CompareApiResponse,
-    ExactSummary, SimulationApiRequest, SimulationResult, compare_configurations,
+    ExactSummary, SimulationApiRequest, SimulationResult, agent, compare_configurations,
     evaluate_assertions, exact_summary, migrate_v1_project_with_report, parse_project_v2,
     project_from_value, run_simulation, scenario_report_cancellable,
     scenario_report_multi_cancellable, validate_project_v2,
@@ -215,6 +215,88 @@ async fn migrate_v1_command(
     .map_err(|e| ApiError::internal(format!("migrate task failed: {e}")))?
 }
 
+#[tauri::command]
+async fn agent_catalog_command() -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    Ok(ApiEnvelope::new(agent::operation_catalog()))
+}
+
+#[tauri::command]
+async fn agent_execute_command(
+    project_json: String,
+    operation: serde_json::Value,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
+        let value = agent::execute_operation(&project, &operation).map_err(core_error_to_api)?;
+        Ok(ApiEnvelope::new(value))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("agent execute task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn agent_propose_command(
+    project_json: String,
+    change: serde_json::Value,
+    reason: String,
+    expected_version: Option<String>,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
+        let kind: agent::ChangeKind = serde_json::from_value(change)
+            .map_err(|e| ApiError::validation(format!("invalid change: {e}")))?;
+        let mut session = agent::AgentSession::new(project);
+        let record = session
+            .propose(kind, &reason, expected_version.as_deref())
+            .map_err(core_error_to_api)?;
+        Ok(ApiEnvelope::new(serde_json::json!({
+            "record": record,
+            "version": session.version(),
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("agent propose task failed: {e}")))?
+}
+
+#[tauri::command]
+async fn agent_apply_command(
+    project_json: String,
+    change: serde_json::Value,
+    approved: bool,
+    expected_version: Option<String>,
+) -> Result<ApiEnvelope<serde_json::Value>, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !approved {
+            return Err(ApiError::validation(
+                "apply requires explicit approval (approved=true)".to_string(),
+            ));
+        }
+        let project = parse_project_v2(&project_json).map_err(core_error_to_api)?;
+        let kind: agent::ChangeKind = serde_json::from_value(change)
+            .map_err(|e| ApiError::validation(format!("invalid change: {e}")))?;
+        let mut session = agent::AgentSession::new(project);
+        let record = session
+            .propose(kind, "desktop apply", expected_version.as_deref())
+            .map_err(core_error_to_api)?;
+        if record.validation["valid"] != serde_json::json!(true) {
+            return Err(ApiError::validation(format!(
+                "change is invalid: {}",
+                record.validation
+            )));
+        }
+        let applied = session
+            .apply(&record.id, expected_version.as_deref())
+            .map_err(core_error_to_api)?;
+        Ok(ApiEnvelope::new(serde_json::json!({
+            "record": applied,
+            "version": session.version(),
+            "project_json": session.to_json().map_err(core_error_to_api)?,
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("agent apply task failed: {e}")))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -231,7 +313,11 @@ pub fn run() {
             validate_v2_project_command,
             run_v2_scenario_command,
             migrate_v1_command,
-            cancel_v2_run_command
+            cancel_v2_run_command,
+            agent_catalog_command,
+            agent_execute_command,
+            agent_propose_command,
+            agent_apply_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

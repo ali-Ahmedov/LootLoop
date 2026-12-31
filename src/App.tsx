@@ -30,6 +30,9 @@ import {
 import {
   V2_PRESET_DESCRIPTIONS,
   V2_PRESET_FILES,
+  agentApply,
+  agentExecute,
+  agentPropose,
   cancelV2Run,
   histogramBins,
   inspectV2Project,
@@ -125,6 +128,9 @@ function App() {
   const [activeId, setActiveId] = useState<SectionId>("projects");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [v2Json, setV2Json] = useState("");
+  const [agentLog, setAgentLog] = useState<string[]>([]);
+  const [agentProposal, setAgentProposal] = useState<Record<string, unknown> | null>(null);
+  const [agentVersion, setAgentVersion] = useState<string | null>(null);
   const [v2Seed, setV2Seed] = useState("42");
   const [v2Result, setV2Result] = useState("");
   const [v2Busy, setV2Busy] = useState(false);
@@ -999,6 +1005,75 @@ function App() {
   }
 
   function renderV2() {
+    const agentLine = (text: string) => setAgentLog((previous) => [...previous.slice(-49), text]);
+    const guidedWorkflow = async () => {
+      try {
+        const validated = await agentExecute(v2Json, { op: "validate" });
+        agentLine(`validate: ok=${String(validated.ok)}`);
+        const seed = Number(v2Seed) || 42;
+        const ran = await agentExecute(v2Json, { op: "run", seed });
+        agentLine(
+          `run: attempts=${String(ran.attempts_done)} stopped_by=${String(ran.stopped_by)}`,
+        );
+        const parsed = JSON.parse(v2Json) as {
+          project?: {
+            variables?: Array<{ id: string; role: string; default?: number }>;
+            scenarios?: Array<{ id: string }>;
+          };
+        };
+        const derived = parsed.project?.variables?.find((v) => v.role === "derived");
+        if (derived) {
+          const explained = await agentExecute(v2Json, {
+            op: "explain",
+            variable: derived.id,
+          });
+          agentLine(
+            `explain ${derived.id}: value=${JSON.stringify(explained.value)} via ${String((explained.resolutions as unknown[] | undefined)?.length ?? 0)} resolutions`,
+          );
+        }
+        const input = parsed.project?.variables?.find(
+          (v) => v.role === "input" && typeof v.default === "number",
+        );
+        const scenarioId = parsed.project?.scenarios?.[0]?.id;
+        if (input && scenarioId) {
+          const change = {
+            kind: "set_scenario_input",
+            scenario: scenarioId,
+            variable: input.id,
+            value: Number(input.default) * 1.15,
+          };
+          const proposed = await agentPropose(
+            v2Json,
+            change,
+            "guided workflow demo: +15% on first input",
+            agentVersion,
+          );
+          setAgentProposal({ ...proposed, change });
+          setAgentVersion(String(proposed.version));
+          agentLine(
+            `proposal ${String((proposed.record as Record<string, unknown>)?.id)} valid=${String((proposed.record as Record<string, unknown>)?.validation)}`,
+          );
+        }
+      } catch (error) {
+        agentLine(`error: ${String(error)}`);
+      }
+    };
+    const approveProposal = async () => {
+      if (!agentProposal) return;
+      try {
+        const result = await agentApply(
+          v2Json,
+          agentProposal.change as Record<string, unknown>,
+          agentVersion,
+        );
+        setV2Json(String(result.project_json));
+        setAgentVersion(String(result.version));
+        setAgentProposal(null);
+        agentLine(`applied: new version ${String(result.version)}`);
+      } catch (error) {
+        agentLine(`apply failed: ${String(error)}`);
+      }
+    };
     const loadV2Preset = async () => {
       try {
         const response = await fetch(`presets-v2/${v2PresetFile}`);
@@ -1125,6 +1200,39 @@ function App() {
             </div>
           );
         })()}
+        <div className="v2-inspector">
+          <strong>Agent workflow</strong>
+          <p>
+            Guided demo over the agent operation layer: validate, run, explain a derived variable,
+            then propose a parameter change for your approval. Nothing is applied without approval.
+          </p>
+          <button type="button" onClick={() => void guidedWorkflow()}>
+            Run guided workflow
+          </button>{" "}
+          {agentProposal !== null && (
+            <button type="button" onClick={() => void approveProposal()}>
+              Approve &amp; apply proposal
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setAgentProposal(null);
+              agentLine("proposal dismissed (baseline unchanged)");
+            }}
+            disabled={agentProposal === null}
+          >
+            Reject proposal
+          </button>
+          {agentVersion !== null && <p>Model version: {agentVersion}</p>}
+          {agentLog.length > 0 && (
+            <ul>
+              {agentLog.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          )}
+        </div>
         <label>
           Project JSON
           <textarea

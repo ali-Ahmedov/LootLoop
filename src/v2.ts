@@ -145,6 +145,51 @@ export async function cancelV2Run(): Promise<boolean> {
   return unwrapEnvelope<boolean>(raw);
 }
 
+export async function agentCatalog(): Promise<unknown> {
+  const raw = await invoke<unknown>("agent_catalog_command");
+  return unwrapEnvelope<unknown>(raw);
+}
+
+export async function agentExecute(
+  projectJson: string,
+  operation: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const raw = await invoke<unknown>("agent_execute_command", {
+    projectJson,
+    operation,
+  });
+  return unwrapEnvelope<Record<string, unknown>>(raw);
+}
+
+export async function agentPropose(
+  projectJson: string,
+  change: Record<string, unknown>,
+  reason: string,
+  expectedVersion: string | null,
+): Promise<Record<string, unknown>> {
+  const raw = await invoke<unknown>("agent_propose_command", {
+    projectJson,
+    change,
+    reason,
+    expectedVersion,
+  });
+  return unwrapEnvelope<Record<string, unknown>>(raw);
+}
+
+export async function agentApply(
+  projectJson: string,
+  change: Record<string, unknown>,
+  expectedVersion: string | null,
+): Promise<Record<string, unknown>> {
+  const raw = await invoke<unknown>("agent_apply_command", {
+    projectJson,
+    change,
+    approved: true,
+    expectedVersion,
+  });
+  return unwrapEnvelope<Record<string, unknown>>(raw);
+}
+
 export async function validateV2Project(projectJson: string): Promise<unknown> {
   const raw = await invoke<unknown>("validate_v2_project_command", {
     projectJson,
