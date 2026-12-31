@@ -78,9 +78,9 @@ pub struct VariableDef {
     #[serde(default)]
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min: Option<f64>,
+    pub min: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max: Option<f64>,
+    pub max: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
 }
@@ -244,17 +244,21 @@ fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()
             def.id
         )));
     }
+    Ok(())
+}
+
+fn check_literal_bounds(def: &VariableDef, value: &Value) -> FormulaResult<()> {
     if let Value::Num(n) = value {
-        if let Some(min) = def.min
-            && *n < min
+        if let Some(FormulaOrValue::Literal(min)) = &def.min
+            && *n < *min
         {
             return Err(FormulaError::Overflow(format!(
                 "variable {} value {n} below minimum {min}",
                 def.id
             )));
         }
-        if let Some(max) = def.max
-            && *n > max
+        if let Some(FormulaOrValue::Literal(max)) = &def.max
+            && *n > *max
         {
             return Err(FormulaError::Overflow(format!(
                 "variable {} value {n} above maximum {max}",
@@ -304,6 +308,34 @@ impl EvalContext {
                         .to_string(),
                     found: def.id.clone(),
                 });
+            }
+            for bound in [&def.min, &def.max] {
+                if let Some(FormulaOrValue::Formula(text)) = bound {
+                    let ast = crate::formula::parse(text)?;
+                    let mut referenced = Vec::new();
+                    crate::formula::collect_variables(&ast, &mut referenced);
+                    for name in &referenced {
+                        if name == &def.id {
+                            return Err(FormulaError::CircularReference(name.clone()));
+                        }
+                        match self.defs.get(name) {
+                            None => {
+                                return Err(FormulaError::UnknownName(format!(
+                                    "{name} (referenced by bound of variable {})",
+                                    def.id
+                                )));
+                            }
+                            Some(other) if other.role != VarRole::Input => {
+                                return Err(FormulaError::TypeMismatch {
+                                    expected: "bound formulas reference input variables only"
+                                        .to_string(),
+                                    found: format!("{name} is {:?}", other.role),
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
             match def.role {
                 VarRole::Derived => {
@@ -358,6 +390,7 @@ impl EvalContext {
                         )));
                     }
                     check_value_constraints(def, default)?;
+                    check_literal_bounds(def, default)?;
                     if def.kind == VarKind::Choice && !def.options.is_empty() {
                         let Value::Choice(choice) = default else {
                             unreachable!()
@@ -475,6 +508,69 @@ impl EvalContext {
         Ok(())
     }
 
+    fn eval_bound(&self, bound: &FormulaOrValue) -> FormulaResult<f64> {
+        match bound {
+            FormulaOrValue::Literal(v) => {
+                if v.is_finite() {
+                    Ok(*v)
+                } else {
+                    Err(FormulaError::Overflow(
+                        "bound literal is not finite".to_string(),
+                    ))
+                }
+            }
+            FormulaOrValue::Formula(text) => {
+                let resolver = |name: &str| -> FormulaResult<Value> {
+                    let def = self
+                        .defs
+                        .get(name)
+                        .ok_or_else(|| FormulaError::UnknownName(name.to_string()))?;
+                    if def.role != VarRole::Input {
+                        return Err(FormulaError::TypeMismatch {
+                            expected: "bound formulas reference input variables only".to_string(),
+                            found: format!("{} is {:?}", name, def.role),
+                        });
+                    }
+                    match self.values.get(name) {
+                        Some(v) => Ok(v.clone()),
+                        None => def.default.clone().ok_or_else(|| {
+                            FormulaError::UnknownName(format!("{name} (no value and no default)"))
+                        }),
+                    }
+                };
+                let value = eval_formula(text, &resolver, &self.curves)?;
+                value.as_num().ok_or_else(|| FormulaError::TypeMismatch {
+                    expected: "number".to_string(),
+                    found: value.type_name().to_string(),
+                })
+            }
+        }
+    }
+
+    fn check_bounds(&self, def: &VariableDef, value: &Value) -> FormulaResult<()> {
+        if let Value::Num(n) = value {
+            if let Some(min) = &def.min {
+                let min = self.eval_bound(min)?;
+                if *n < min {
+                    return Err(FormulaError::Overflow(format!(
+                        "variable {} value {n} below minimum {min}",
+                        def.id
+                    )));
+                }
+            }
+            if let Some(max) = &def.max {
+                let max = self.eval_bound(max)?;
+                if *n > max {
+                    return Err(FormulaError::Overflow(format!(
+                        "variable {} value {n} above maximum {max}",
+                        def.id
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn resolve(&self, name: &str) -> FormulaResult<Value> {
         let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
         self.resolve_inner(name, &visiting)
@@ -550,6 +646,7 @@ impl EvalContext {
             });
         }
         check_value_constraints(def, &value)?;
+        self.check_bounds(def, &value)?;
         Ok(value)
     }
 
@@ -598,6 +695,7 @@ impl EvalContext {
             });
         }
         check_value_constraints(def, &value)?;
+        self.check_bounds(def, &value)?;
         Ok(value)
     }
 }
@@ -767,8 +865,8 @@ mod tests {
     #[test]
     fn validate_enforces_bounds_options_duplicates_and_cycles() {
         let mut bounded = VariableDef::input("level", VarKind::Number, Value::Num(99.0));
-        bounded.min = Some(1.0);
-        bounded.max = Some(50.0);
+        bounded.min = Some(FormulaOrValue::literal(1.0));
+        bounded.max = Some(FormulaOrValue::literal(50.0));
         let c = ctx(vec![bounded.clone()], &[]);
         assert!(c.validate().is_err());
 
@@ -776,6 +874,22 @@ mod tests {
         let c = ctx(vec![bounded], &[("level", Value::Num(99.0))]);
         assert!(c.validate().is_ok());
         assert!(matches!(c.resolve("level"), Err(FormulaError::Overflow(_))));
+
+        let mut capped = VariableDef::input("score", VarKind::Number, Value::Num(0.0));
+        capped.max = Some(FormulaOrValue::formula("level * 2"));
+        let level = VariableDef::input("level", VarKind::Number, Value::Num(10.0));
+        let c = ctx(
+            vec![level.clone(), capped.clone()],
+            &[("score", Value::Num(25.0))],
+        );
+        assert!(c.validate().is_ok());
+        assert!(matches!(c.resolve("score"), Err(FormulaError::Overflow(_))));
+        let c = ctx(vec![level, capped.clone()], &[("score", Value::Num(20.0))]);
+        assert_eq!(c.resolve("score").unwrap(), Value::Num(20.0));
+        let mut self_bound = capped;
+        self_bound.max = Some(FormulaOrValue::formula("score + 1"));
+        let c = ctx(vec![self_bound], &[]);
+        assert!(c.validate().is_err());
 
         let mut choice = VariableDef::input(
             "season",

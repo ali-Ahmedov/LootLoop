@@ -78,7 +78,9 @@
         "options": { "type": "array", "items": { "type": "string" } },
         "updates": { "type": "array", "items": { "$ref": "#/$defs/stateUpdate" } },
         "reset_when": { "type": "string" },
-        "reset_run_start": { "type": "boolean" }
+        "reset_run_start": { "type": "boolean" },
+        "min": { "$ref": "#/$defs/formulaOrValue" },
+        "max": { "$ref": "#/$defs/formulaOrValue" }
       }
     },
     "stateUpdate": {

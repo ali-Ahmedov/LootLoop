@@ -46,7 +46,9 @@ updates?, reset_when?, reset_run_start?, min?, max?, unit?}`
   `default`, persists across attempts in a run).
 - `kind`: `number` | `boolean` | `choice` (string restricted to
   `options`; enforced for defaults and for scenario/profile values).
-- `min`/`max`: optional numeric bounds enforced on resolve.
+- `min`/`max`: optional bounds (formula-or-value) enforced on
+  resolve; bound formulas may reference `input` variables only
+  (not the variable itself, not state/derived/roll names).
 - `updates` (state only): `[{on: "attempt"|"success"|"failure",
 effect}]` applied after outcomes; `on: attempt` also fires on
   skipped attempts.
