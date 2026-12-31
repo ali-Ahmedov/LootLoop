@@ -147,3 +147,40 @@ exit-code taxonomy, `--json-errors`.
 7. HARDEST/PARTIAL accepted limits documented, not hidden:
    entities/collections, continuous/scheduled time, multi-objective
    optimization, parallel simulation.
+
+## Addendum (2026-12-31, implemented after this audit)
+
+- §3.7 distributions: `normal` (Box–Muller), `poisson`
+  (inter-arrival), `exponential` (inverse-CDF) source kinds with
+  exact expected values (mean / λ / 1÷rate) and Unsupported guards.
+- §3.1: `sin/cos/tan/asin/acos/atan/atan2/log10` in formulas.
+- §3.4: outcome effects are transactional (snapshot/rollback of
+  state, inventory, grants on any effect failure).
+- §3.6: `sell_all_items` liquidation effect (per-item prices into a
+  target variable); inventory accounting primitive.
+- §3.9: goal-seek solver — `solve_for_target` (bisection, fixed-seed
+  evaluations, bracket validation) exposed as `lootloop-cli solve`.
+- §3.8: `confidence_interval` (normal approximation, Acklam inverse).
+- §6: `classify_project` / `lootloop-cli classify` emitting
+  FORMULA_VALID, MODEL_VALID, CONFIG_VALID,
+  STATE_TRANSITIONS_VALID, STATISTICALLY_SUPPORTED,
+  SCENARIO_VERIFIED with evidence; BALANCE_CERTIFIED is always
+  false from the file alone (external criteria required).
+- §8 benchmarks: store-management (Poisson demand), survival-
+  production, action-combat presets added; balanced-loot-100-sim
+  adds true level-up/quest/sell-all progression wiring. All run
+  through the same core engine with no genre code.
+
+## Known limitations (documented, not hidden)
+
+- No entity instances/collections: N entities = N flat variables
+  (plus the inventory map). No indexed/vector values in formulas.
+- Time is attempt/step-based; no scheduled/delayed/continuous
+  events, no multi-scale clocks.
+- Optimization is single-objective bisection (monotonic goal-seek);
+  no multi-objective or constraint solver.
+- Single RNG stream; no independent substreams or parallel runs.
+- No evaluation/event traces (reports carry seed + configuration +
+  statistics, not a step trace).
+- Variable bounds are enforced on resolution paths, not on raw
+  state-map reads (documented behaviour since LL-027).
