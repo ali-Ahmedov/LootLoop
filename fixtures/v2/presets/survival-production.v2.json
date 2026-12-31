@@ -1,0 +1,264 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "benchmark-survival",
+    "name": "Survival Production (benchmark)",
+    "items": [
+      {
+        "id": "axe",
+        "name": "Axe",
+        "properties": {}
+      }
+    ],
+    "categories": [],
+    "variables": [
+      {
+        "id": "storage_level",
+        "name": "Storage level",
+        "label": "Storage level",
+        "role": "input",
+        "kind": "number",
+        "default": 1
+      },
+      {
+        "id": "storage_cap",
+        "name": "Wood capacity",
+        "label": "Wood capacity",
+        "role": "derived",
+        "kind": "number",
+        "formula": "50 + 50 * storage_level"
+      },
+      {
+        "id": "hunger",
+        "name": "Hunger",
+        "label": "Hunger",
+        "role": "state",
+        "kind": "number",
+        "default": 20
+      },
+      {
+        "id": "wood",
+        "name": "Wood",
+        "label": "Wood",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "max": "50 + 50 * storage_level"
+      },
+      {
+        "id": "food",
+        "name": "Food",
+        "label": "Food",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "stone",
+        "name": "Stone",
+        "label": "Stone",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "gather-wood",
+        "name": "Gather wood",
+        "kind": "integer_range",
+        "min": 1,
+        "max": 3,
+        "outcomes": [
+          {
+            "id": "gather",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "wood",
+                "value": "roll_value"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "hunt",
+        "name": "Hunt",
+        "kind": "chance",
+        "probability": 0.6,
+        "outcomes": [
+          {
+            "id": "catch",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "food",
+                "value": 2
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "mine-stone",
+        "name": "Mine stone",
+        "kind": "integer_range",
+        "min": 0,
+        "max": 2,
+        "outcomes": [
+          {
+            "id": "mine",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "stone",
+                "value": "roll_value"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "craft-axe",
+        "name": "Craft axe",
+        "kind": "chance",
+        "probability": 1,
+        "condition": "wood >= 2",
+        "outcomes": [
+          {
+            "id": "craft",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "wood",
+                "value": 2
+              },
+              {
+                "type": "grant_item",
+                "item": "axe",
+                "quantity": 1
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "eat",
+        "name": "Eat",
+        "kind": "chance",
+        "probability": 1,
+        "condition": "food >= 1",
+        "outcomes": [
+          {
+            "id": "eat",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "food",
+                "value": 1
+              },
+              {
+                "type": "set",
+                "variable": "hunger",
+                "value": "max(hunger - 40, 0)"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "night",
+        "name": "Night",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "sleep",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "set",
+                "variable": "hunger",
+                "value": "min(hunger + 35, 100)"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "basic-hut",
+        "name": "Basic hut",
+        "inputs": {
+          "storage_level": 0
+        }
+      },
+      {
+        "id": "storehouse",
+        "name": "Storehouse",
+        "inputs": {
+          "storage_level": 2
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "day-cycle",
+        "name": "Day cycle",
+        "source_id": "gather-wood",
+        "profile_id": "basic-hut",
+        "track_variable": "hunger",
+        "steps": [
+          {
+            "source_id": "gather-wood",
+            "attempts": 3
+          },
+          {
+            "source_id": "hunt",
+            "attempts": 2
+          },
+          {
+            "source_id": "craft-axe",
+            "attempts": 1
+          },
+          {
+            "source_id": "mine-stone",
+            "attempts": 2
+          },
+          {
+            "source_id": "eat",
+            "attempts": 1
+          },
+          {
+            "source_id": "night",
+            "attempts": 1
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "day-hunger-bounded",
+        "scenario_id": "day-cycle",
+        "variable": "hunger",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-most",
+        "expected": 100
+      }
+    ]
+  }
+}

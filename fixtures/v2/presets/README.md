@@ -37,6 +37,18 @@ all numbers are formula-based, simplified where noted):
   vendor-gold share at level 35 (normal 10.64%, elite 60%, boss 100%;
   enemy mix 90/9/1 via d100). Try:
   `lootloop-cli sweep fixtures/v2/presets/balanced-loot-100.v2.json --scenario measure-level --var level --values 1,25,50,75,99`
+Universal-engine benchmarks (same engine, no genre code):
+
+- `store-management.v2.json` — Poisson customer arrivals with
+  price-elastic demand, stock/cash accounting, restock steps.
+- `survival-production.v2.json` — gather/hunt/craft/eat/night steps,
+  capacity bound as a formula over an input, hunger clamps.
+- `action-combat.v2.json` — normal-distribution damage, d100 crits,
+  stamina/cooldown state updates, interleaved duel steps.
+- `balanced-loot-100-sim.v2.json` — the 40h loot preset with true
+  simulated progression: state `level` increments on threshold
+  outcomes, quest source (40% XP / 25% gold), `sell_all_items`
+  vendor step. 20 blocks (~4h) reach ~level 24 at seed 42.
 - `emberdeep.v2.json` — roguelite attrition, *simplified to one act*:
   threat/power damage formulas with a per-run variance factor rolled
   on the first fight, camp heal, activity `steps` for the node

@@ -1,0 +1,191 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "benchmark-store",
+    "name": "Store Management (benchmark)",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "price",
+        "name": "Price",
+        "label": "Price",
+        "role": "input",
+        "kind": "number",
+        "default": 4.5
+      },
+      {
+        "id": "unit_cost",
+        "name": "Unit cost",
+        "label": "Unit cost",
+        "role": "input",
+        "kind": "number",
+        "default": 2.2
+      },
+      {
+        "id": "daily_rent",
+        "name": "Daily rent",
+        "label": "Daily rent",
+        "role": "input",
+        "kind": "number",
+        "default": 60
+      },
+      {
+        "id": "customers_mean",
+        "name": "Customers/day mean",
+        "label": "Customers/day mean",
+        "role": "derived",
+        "kind": "number",
+        "formula": "30 * pow(price / 4.5, -1.2)"
+      },
+      {
+        "id": "beans",
+        "name": "Beans in stock",
+        "label": "Beans in stock",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "cash",
+        "name": "Cash",
+        "label": "Cash",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "served",
+        "name": "Customers served",
+        "label": "Customers served",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "restock",
+        "name": "Restock 200 units",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "buy",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "beans",
+                "value": 200
+              },
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": "200 * unit_cost"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "trade-day",
+        "name": "Trading day",
+        "kind": "poisson",
+        "mean": "customers_mean",
+        "outcomes": [
+          {
+            "id": "sell",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "cash",
+                "value": "min(roll_value, beans) * price"
+              },
+              {
+                "type": "subtract",
+                "variable": "beans",
+                "value": "min(roll_value, beans)"
+              },
+              {
+                "type": "add",
+                "variable": "served",
+                "value": "min(roll_value, beans)"
+              },
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": "daily_rent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "price-35",
+        "name": "Price 3.5",
+        "inputs": {
+          "price": 3.5
+        }
+      },
+      {
+        "id": "price-45",
+        "name": "Price 4.5",
+        "inputs": {
+          "price": 4.5
+        }
+      },
+      {
+        "id": "price-60",
+        "name": "Price 6.0",
+        "inputs": {
+          "price": 6.0
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "two-weeks",
+        "name": "Two weeks",
+        "source_id": "restock",
+        "profile_id": "price-45",
+        "track_variable": "cash",
+        "steps": [
+          {
+            "source_id": "restock",
+            "attempts": 1
+          },
+          {
+            "source_id": "trade-day",
+            "attempts": 7
+          },
+          {
+            "source_id": "restock",
+            "attempts": 1
+          },
+          {
+            "source_id": "trade-day",
+            "attempts": 7
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "two-weeks-solvent",
+        "scenario_id": "two-weeks",
+        "variable": "cash",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-least",
+        "expected": 0
+      }
+    ]
+  }
+}

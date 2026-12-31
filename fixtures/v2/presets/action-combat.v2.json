@@ -1,0 +1,255 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "benchmark-combat",
+    "name": "Action Combat (benchmark)",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "attack_power",
+        "name": "Attack power",
+        "label": "Attack power",
+        "role": "input",
+        "kind": "number",
+        "default": 25
+      },
+      {
+        "id": "enemy_hp",
+        "name": "Enemy HP",
+        "label": "Enemy HP",
+        "role": "state",
+        "kind": "number",
+        "default": 500
+      },
+      {
+        "id": "player_hp",
+        "name": "Player HP",
+        "label": "Player HP",
+        "role": "state",
+        "kind": "number",
+        "default": 200
+      },
+      {
+        "id": "stamina",
+        "name": "Stamina",
+        "label": "Stamina",
+        "role": "state",
+        "kind": "number",
+        "default": 100,
+        "updates": [
+          {
+            "on": "attempt",
+            "effect": {
+              "type": "set",
+              "variable": "stamina",
+              "value": "min(stamina + 20, 100)"
+            }
+          }
+        ]
+      },
+      {
+        "id": "cooldown",
+        "name": "Heavy cooldown",
+        "label": "Heavy cooldown",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "updates": [
+          {
+            "on": "attempt",
+            "effect": {
+              "type": "set",
+              "variable": "cooldown",
+              "value": "max(cooldown - 1, 0)"
+            }
+          }
+        ]
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "attack",
+        "name": "Light attack",
+        "kind": "normal",
+        "mean": "attack_power",
+        "stddev": "attack_power * 0.2",
+        "condition": "stamina >= 10",
+        "outcomes": [
+          {
+            "id": "hit",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "enemy_hp",
+                "value": "roll_value"
+              },
+              {
+                "type": "subtract",
+                "variable": "stamina",
+                "value": 10
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "crit-roll",
+        "name": "Crit roll (d100>=86)",
+        "kind": "dice",
+        "count": 1,
+        "sides": 100,
+        "modifier": 0,
+        "target": 86,
+        "condition": "enemy_hp > 0",
+        "outcomes": [
+          {
+            "id": "crit",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "enemy_hp",
+                "value": "attack_power * 0.5"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "heavy",
+        "name": "Heavy attack",
+        "kind": "chance",
+        "probability": 1,
+        "condition": "cooldown = 0 and stamina >= 30",
+        "outcomes": [
+          {
+            "id": "slam",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "enemy_hp",
+                "value": "attack_power * 1.8"
+              },
+              {
+                "type": "subtract",
+                "variable": "stamina",
+                "value": 30
+              },
+              {
+                "type": "set",
+                "variable": "cooldown",
+                "value": 3
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "enemy-strike",
+        "name": "Enemy strike",
+        "kind": "normal",
+        "mean": 18,
+        "stddev": 5,
+        "condition": "enemy_hp > 0",
+        "outcomes": [
+          {
+            "id": "struck",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "player_hp",
+                "value": "roll_value"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "standard",
+        "name": "Standard build",
+        "inputs": {
+          "attack_power": 25
+        }
+      },
+      {
+        "id": "bruiser",
+        "name": "Bruiser build",
+        "inputs": {
+          "attack_power": 40
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "duel",
+        "name": "Duel exchange",
+        "source_id": "attack",
+        "profile_id": "standard",
+        "track_variable": "enemy_hp",
+        "steps": [
+          {
+            "source_id": "attack",
+            "attempts": 1
+          },
+          {
+            "source_id": "enemy-strike",
+            "attempts": 1
+          },
+          {
+            "source_id": "attack",
+            "attempts": 1
+          },
+          {
+            "source_id": "crit-roll",
+            "attempts": 1
+          },
+          {
+            "source_id": "heavy",
+            "attempts": 1
+          },
+          {
+            "source_id": "enemy-strike",
+            "attempts": 1
+          },
+          {
+            "source_id": "attack",
+            "attempts": 1
+          },
+          {
+            "source_id": "crit-roll",
+            "attempts": 1
+          },
+          {
+            "source_id": "heavy",
+            "attempts": 1
+          },
+          {
+            "source_id": "enemy-strike",
+            "attempts": 1
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "duel-breaks-enemy-guard",
+        "scenario_id": "duel",
+        "variable": "enemy_hp",
+        "stat": "percentile",
+        "percentile": 0,
+        "op": "at-most",
+        "expected": 400
+      }
+    ]
+  }
+}

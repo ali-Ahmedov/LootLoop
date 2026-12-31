@@ -1,0 +1,920 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-balanced-loot-100-sim",
+    "name": "Balanced Loot 100 (simulated progression)",
+    "items": [
+      {
+        "id": "common",
+        "name": "Common",
+        "properties": {
+          "price_minutes": {
+            "literal": 2
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 2)"
+          }
+        }
+      },
+      {
+        "id": "uncommon",
+        "name": "Uncommon",
+        "properties": {
+          "price_minutes": {
+            "literal": 5
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 5)"
+          }
+        }
+      },
+      {
+        "id": "rare",
+        "name": "Rare",
+        "properties": {
+          "price_minutes": {
+            "literal": 15
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 15)"
+          }
+        }
+      },
+      {
+        "id": "epic",
+        "name": "Epic",
+        "properties": {
+          "price_minutes": {
+            "literal": 45
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 45)"
+          }
+        }
+      },
+      {
+        "id": "legendary",
+        "name": "Legendary",
+        "properties": {
+          "price_minutes": {
+            "literal": 150
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 150)"
+          }
+        }
+      },
+      {
+        "id": "mythic",
+        "name": "Mythic",
+        "properties": {
+          "price_minutes": {
+            "literal": 450
+          },
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 450)"
+          }
+        }
+      }
+    ],
+    "categories": [
+      {
+        "id": "rarity",
+        "name": "Rarity"
+      }
+    ],
+    "variables": [
+      {
+        "id": "level",
+        "name": "Level",
+        "label": "Level",
+        "role": "state",
+        "kind": "number",
+        "default": 1
+      },
+      {
+        "id": "xp_per_kill",
+        "name": "XP per kill",
+        "label": "XP per kill",
+        "role": "derived",
+        "kind": "number",
+        "formula": "10 + 4 * (level - 1)"
+      },
+      {
+        "id": "minutes_per_level",
+        "name": "Minutes per level",
+        "label": "Minutes per level",
+        "role": "derived",
+        "kind": "number",
+        "formula": "8 + 39.46 * pow((level - 1) / 99, 1.4)"
+      },
+      {
+        "id": "xp_to_next",
+        "name": "XP to next level",
+        "label": "XP to next level",
+        "role": "derived",
+        "kind": "number",
+        "formula": "minutes_per_level * 7.5 * xp_per_kill / 0.6"
+      },
+      {
+        "id": "gold_per_min",
+        "name": "Gold per minute (coins)",
+        "label": "Gold per minute (coins)",
+        "role": "derived",
+        "kind": "number",
+        "formula": "12 * pow(1.08, level - 1)"
+      },
+      {
+        "id": "gold_per_kill",
+        "name": "Gold per kill (coins)",
+        "label": "Gold per kill (coins)",
+        "role": "derived",
+        "kind": "number",
+        "formula": "gold_per_min / 7.5"
+      },
+      {
+        "id": "sell_common",
+        "name": "Common sell value",
+        "label": "Common sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 2)"
+      },
+      {
+        "id": "sell_uncommon",
+        "name": "Uncommon sell value",
+        "label": "Uncommon sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 5)"
+      },
+      {
+        "id": "sell_rare",
+        "name": "Rare sell value",
+        "label": "Rare sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 15)"
+      },
+      {
+        "id": "sell_epic",
+        "name": "Epic sell value",
+        "label": "Epic sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 45)"
+      },
+      {
+        "id": "sell_legendary",
+        "name": "Legendary sell value",
+        "label": "Legendary sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 150)"
+      },
+      {
+        "id": "sell_mythic",
+        "name": "Mythic sell value",
+        "label": "Mythic sell value",
+        "role": "derived",
+        "kind": "number",
+        "formula": "round(0.08 * gold_per_min * 450)"
+      },
+      {
+        "id": "xp_progress",
+        "name": "XP progress",
+        "label": "XP progress",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "reset_when": "xp_progress >= xp_to_next"
+      },
+      {
+        "id": "gold",
+        "name": "Gold (coins)",
+        "label": "Gold (coins)",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "kill",
+        "name": "Kill",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "on-kill",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "add",
+                "variable": "xp_progress",
+                "value": "xp_per_kill"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": "gold_per_kill"
+              },
+              {
+                "type": "trigger_source",
+                "source": "enemy-table"
+              }
+            ]
+          },
+          {
+            "id": "level-up",
+            "enabled": true,
+            "condition": "xp_progress >= xp_to_next",
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "xp_progress",
+                "value": "xp_to_next"
+              },
+              {
+                "type": "add",
+                "variable": "level",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "enemy-table",
+        "name": "Enemy type (d100)",
+        "kind": "dice",
+        "count": 1,
+        "sides": 100,
+        "modifier": 0,
+        "outcomes": [
+          {
+            "id": "normal",
+            "enabled": true,
+            "condition": "roll_value <= 90",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "drop-normal"
+              }
+            ]
+          },
+          {
+            "id": "elite",
+            "enabled": true,
+            "condition": "roll_value > 90 and roll_value <= 99",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "drop-elite"
+              }
+            ]
+          },
+          {
+            "id": "boss",
+            "enabled": true,
+            "condition": "roll_value = 100",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "drop-boss"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "drop-normal",
+        "name": "Normal drop roll",
+        "kind": "chance",
+        "probability": 0.1064,
+        "outcomes": [
+          {
+            "id": "drop",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "rarity-normal"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "drop-elite",
+        "name": "Elite drop roll",
+        "kind": "chance",
+        "probability": 0.6,
+        "outcomes": [
+          {
+            "id": "drop",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "rarity-elite"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "drop-boss",
+        "name": "Boss drop roll",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "drop",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "rarity-boss"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "rarity-normal",
+        "name": "Normal rarity",
+        "kind": "weighted_single",
+        "outcomes": [
+          {
+            "id": "normal-common",
+            "enabled": true,
+            "item_id": "common",
+            "weight": 70,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "normal-uncommon",
+            "enabled": true,
+            "item_id": "uncommon",
+            "weight": 22,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "normal-rare",
+            "enabled": true,
+            "item_id": "rare",
+            "weight": 6.5,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "normal-epic",
+            "enabled": true,
+            "item_id": "epic",
+            "weight": 1.3,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "normal-legendary",
+            "enabled": true,
+            "item_id": "legendary",
+            "weight": 0.2,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "normal-mythic",
+            "enabled": true,
+            "item_id": "mythic",
+            "weight": 0.05,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          }
+        ]
+      },
+      {
+        "id": "rarity-elite",
+        "name": "Elite rarity",
+        "kind": "weighted_single",
+        "outcomes": [
+          {
+            "id": "elite-common",
+            "enabled": true,
+            "item_id": "common",
+            "weight": 30,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "elite-uncommon",
+            "enabled": true,
+            "item_id": "uncommon",
+            "weight": 45,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "elite-rare",
+            "enabled": true,
+            "item_id": "rare",
+            "weight": 19,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "elite-epic",
+            "enabled": true,
+            "item_id": "epic",
+            "weight": 5,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "elite-legendary",
+            "enabled": true,
+            "item_id": "legendary",
+            "weight": 1,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "elite-mythic",
+            "enabled": true,
+            "item_id": "mythic",
+            "weight": 0.3,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          }
+        ]
+      },
+      {
+        "id": "rarity-boss",
+        "name": "Boss rarity",
+        "kind": "weighted_single",
+        "outcomes": [
+          {
+            "id": "boss-common",
+            "enabled": true,
+            "item_id": "common",
+            "weight": 5,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "boss-uncommon",
+            "enabled": true,
+            "item_id": "uncommon",
+            "weight": 10,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "boss-rare",
+            "enabled": true,
+            "item_id": "rare",
+            "weight": 45,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "boss-epic",
+            "enabled": true,
+            "item_id": "epic",
+            "weight": 28,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "boss-legendary",
+            "enabled": true,
+            "item_id": "legendary",
+            "weight": 10,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "boss-mythic",
+            "enabled": true,
+            "item_id": "mythic",
+            "weight": 2,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          }
+        ]
+      },
+      {
+        "id": "quest",
+        "name": "Quest turn-in",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "reward",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "add",
+                "variable": "xp_progress",
+                "value": "60 * xp_per_kill"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": "56 * gold_per_kill"
+              }
+            ]
+          },
+          {
+            "id": "level-up",
+            "enabled": true,
+            "condition": "xp_progress >= xp_to_next",
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "xp_progress",
+                "value": "xp_to_next"
+              },
+              {
+                "type": "add",
+                "variable": "level",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "vendor",
+        "name": "Vendor (sell all)",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "sell",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "sell_all_items",
+                "variable": "gold",
+                "prices": [
+                  {
+                    "item": "common",
+                    "value": "sell_common"
+                  },
+                  {
+                    "item": "uncommon",
+                    "value": "sell_uncommon"
+                  },
+                  {
+                    "item": "rare",
+                    "value": "sell_rare"
+                  },
+                  {
+                    "item": "epic",
+                    "value": "sell_epic"
+                  },
+                  {
+                    "item": "legendary",
+                    "value": "sell_legendary"
+                  },
+                  {
+                    "item": "mythic",
+                    "value": "sell_mythic"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [],
+    "scenarios": [
+      {
+        "id": "campaign",
+        "name": "Campaign: 20 blocks (~4h)",
+        "source_id": "kill",
+        "track_variable": "level",
+        "steps": [
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          },
+          {
+            "source_id": "kill",
+            "attempts": 90
+          },
+          {
+            "source_id": "quest",
+            "attempts": 1
+          },
+          {
+            "source_id": "vendor",
+            "attempts": 1
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "campaign-level",
+        "scenario_id": "campaign",
+        "variable": "level",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-least",
+        "expected": 20
+      }
+    ]
+  }
+}
