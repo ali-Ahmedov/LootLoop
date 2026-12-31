@@ -190,6 +190,10 @@ attempt (the sample series behind report statistics and charts).
 `invariants: [{id, condition}]` are boolean formulas evaluated
 after every attempt (after state updates, before stop conditions);
 a false invariant aborts the run naming the invariant.
+`track_variables: [names]` additionally tracks multiple series
+(reported under `samples_multi` with count/mean/p50/p90 per
+variable; series stay attempt-aligned). Reports carry a
+`provenance` block (seed, streams used, engine version, attempts).
 `track_events: true` additionally records a per-attempt trace
 (attempt, source, success/skipped, grants; capped at 100,000
 entries) in `run`/`report` output under `trace`.

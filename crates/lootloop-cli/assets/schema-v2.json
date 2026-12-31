@@ -390,6 +390,7 @@
         "hours": { "$ref": "#/$defs/formulaOrValue" },
         "attempts_per_hour": { "$ref": "#/$defs/formulaOrValue" },
         "track_variable": { "type": "string" },
+        "track_variables": { "type": "array", "items": { "type": "string" } },
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
         "time_step": { "$ref": "#/$defs/formulaOrValue" },
         "track_events": { "type": "boolean" },

@@ -119,6 +119,7 @@ enum Command {
         values2: Vec<f64>,
         track1: String,
         track2: String,
+        max_obj2: Option<f64>,
         seed: u64,
         out: Option<String>,
     },
@@ -303,6 +304,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut pareto_values2: Option<Vec<f64>> = None;
     let mut pareto_track1: Option<String> = None;
     let mut pareto_track2: Option<String> = None;
+    let mut pareto_max_obj2: Option<f64> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -413,6 +415,22 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                     return Err(format!("{flag} given twice"));
                 }
                 *slot = Some(parsed);
+                i += 2;
+            }
+            "--max-obj2" if first == "pareto" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--max-obj2 requires a value".to_string());
+                };
+                if pareto_max_obj2.is_some() {
+                    return Err("--max-obj2 given twice".to_string());
+                }
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid --max-obj2 value {value}"))?;
+                if !parsed.is_finite() {
+                    return Err(format!("invalid --max-obj2 value {value}"));
+                }
+                pareto_max_obj2 = Some(parsed);
                 i += 2;
             }
             "--track" if first == "solve" => {
@@ -650,6 +668,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             values2,
             track1,
             track2,
+            max_obj2: pareto_max_obj2,
             seed,
             out: out_file,
         });
@@ -989,13 +1008,14 @@ fn pareto_command(
     values2: &[f64],
     track1: &str,
     track2: &str,
+    max_obj2: Option<f64>,
     seed: u64,
     out: &Option<String>,
 ) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let result = lootloop_api::pareto_frontier(
-        &project, &scenario, variable1, values1, variable2, values2, track1, track2, seed,
+        &project, &scenario, variable1, values1, variable2, values2, track1, track2, max_obj2, seed,
     )
     .map_err(map_core)?;
     emit(out, result.to_string())
@@ -1465,10 +1485,12 @@ fn main() -> ExitCode {
             values2,
             track1,
             track2,
+            max_obj2,
             seed,
             out,
         } => pareto_command(
-            path, scenario, variable1, values1, variable2, values2, track1, track2, *seed, out,
+            path, scenario, variable1, values1, variable2, values2, track1, track2, *max_obj2,
+            *seed, out,
         ),
         Command::Schema => {
             println!("{SCHEMA_V2}");

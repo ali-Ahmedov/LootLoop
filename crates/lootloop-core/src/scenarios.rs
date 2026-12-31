@@ -55,6 +55,8 @@ pub struct ScenarioDef {
     pub track_events: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<InvariantDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track_variables: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +94,8 @@ pub struct RunResult {
     pub final_state: std::collections::BTreeMap<String, Value>,
     pub stopped_by: Option<String>,
     pub samples: Vec<f64>,
+    pub samples_multi: std::collections::BTreeMap<String, Vec<f64>>,
+    pub streams_used: Vec<String>,
 }
 
 pub fn validate_effect_targets(
@@ -367,8 +371,22 @@ fn run_scenario_inner(
         let mut final_state = std::collections::BTreeMap::new();
         let mut inventory = std::collections::BTreeMap::new();
         let mut trace: Vec<TraceEntry> = Vec::new();
+        let mut samples_multi: std::collections::BTreeMap<String, Vec<f64>> =
+            std::collections::BTreeMap::new();
+        let mut streams_used: Vec<String> = Vec::new();
         for result in results {
             trace.extend(result.trace.clone());
+            for (name, series) in &result.samples_multi {
+                samples_multi
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(series.iter().copied());
+            }
+            for name in &result.streams_used {
+                if !streams_used.contains(name) {
+                    streams_used.push(name.clone());
+                }
+            }
             attempts_done += result.attempts_done;
             for (item, quantity) in &result.grants_total {
                 *grants_total.entry(item.clone()).or_insert(0.0) += quantity;
@@ -388,6 +406,8 @@ fn run_scenario_inner(
                         final_state,
                         stopped_by: Some("cancelled".to_string()),
                         samples,
+                        samples_multi,
+                        streams_used,
                     });
                 }
                 return Err(CoreError::Cancelled);
@@ -401,6 +421,8 @@ fn run_scenario_inner(
             final_state,
             stopped_by: None,
             samples,
+            samples_multi,
+            streams_used,
         });
     }
     let inputs = merged_inputs(scenario, profiles)?;
@@ -512,6 +534,8 @@ fn run_scenario_inner(
     let mut samples: Vec<f64> = Vec::new();
     let mut attempts_done: u64 = 0;
     let mut trace: Vec<TraceEntry> = Vec::new();
+    let mut samples_multi: std::collections::BTreeMap<String, Vec<f64>> =
+        std::collections::BTreeMap::new();
     let stopped_by: Option<String>;
     let root_seed = rng.seed();
     let mut stream_counters: HashMap<String, u64> = HashMap::new();
@@ -737,6 +761,19 @@ fn run_scenario_inner(
             samples.push(sample);
         }
 
+        for extra in &scenario.track_variables {
+            let value = ctx
+                .eval_dynamic(extra, &state, &empty_roll)
+                .map_err(|e| validation(&scenario.id, e.to_string()))?;
+            let sample = value.as_num().ok_or_else(|| {
+                validation(
+                    &scenario.id,
+                    format!("tracked variable {extra} has no numeric value"),
+                )
+            })?;
+            samples_multi.entry(extra.clone()).or_default().push(sample);
+        }
+
         for invariant in &scenario.invariants {
             let holds = ctx
                 .eval_dynamic(&invariant.condition, &state, &empty_roll)
@@ -822,6 +859,8 @@ fn run_scenario_inner(
         }
     }
 
+    let mut streams_used: Vec<String> = stream_counters.keys().cloned().collect();
+    streams_used.sort();
     Ok(RunResult {
         attempts_done,
         grants_total: grants_total.into_iter().collect(),
@@ -830,6 +869,8 @@ fn run_scenario_inner(
         final_state: state.into_iter().collect(),
         stopped_by,
         samples,
+        samples_multi,
+        streams_used,
     })
 }
 
@@ -1237,6 +1278,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         for seed in [1u64, 2, 3, 99] {
             let mut rng = SeededRng::new(seed);
@@ -1295,6 +1337,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1332,6 +1375,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1365,6 +1409,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         assert!(
@@ -1413,6 +1458,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1466,6 +1512,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let values = vec![Value::Num(0.0), Value::Num(1.0)];
         let rows = run_sweep(
@@ -1511,6 +1558,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         for variable in ["xp", "double_p", "missing"] {
             let spec = SweepSpec {
@@ -1552,6 +1600,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let first = run_repeated(
             &[chance_source(0.5)],
@@ -1613,6 +1662,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1655,6 +1705,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1703,6 +1754,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1739,6 +1791,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let preset = AtomicBool::new(true);
         let mut rng = SeededRng::new(1);
@@ -1850,6 +1903,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1882,6 +1936,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1952,6 +2007,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let steps = vec![
             ActivityStep {
@@ -2058,6 +2114,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -2152,6 +2209,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut hunt = chance_source(1.0);
         hunt.id = "hunt".to_string();
@@ -2238,6 +2296,7 @@ mod tests {
             steps: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
             time_step: Some(FormulaOrValue::literal(2.0)),
             events: vec![ScheduledEventDef {
                 id: "bonus-tick".to_string(),
@@ -2279,6 +2338,7 @@ mod tests {
             events: vec![],
             track_events: true,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -2298,6 +2358,7 @@ mod tests {
         let untraced = ScenarioDef {
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
             ..scenario.clone()
         };
         let mut rng = SeededRng::new(1);
@@ -2401,6 +2462,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario_with_entities(
@@ -2465,6 +2527,7 @@ mod tests {
                 id: "shop-capped".to_string(),
                 condition: "shop <= 5".to_string(),
             }],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -2472,6 +2535,7 @@ mod tests {
             &ScenarioDef {
                 attempts: Some(FormulaOrValue::literal(1.0)),
                 invariants: vec![],
+                track_variables: vec![],
                 ..scenario.clone()
             },
             &defs,
@@ -2499,6 +2563,7 @@ mod tests {
         let greedy = ScenarioDef {
             attempts: Some(FormulaOrValue::literal(3.0)),
             invariants: vec![],
+            track_variables: vec![],
             ..scenario.clone()
         };
         let mut rng = SeededRng::new(1);
@@ -2522,6 +2587,7 @@ mod tests {
             time_step: Some(FormulaOrValue::literal(2.0)),
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
             events: vec![ScheduledEventDef {
                 id: "spin".to_string(),
                 at: FormulaOrValue::literal(0.0),
@@ -2562,6 +2628,7 @@ mod tests {
             events: vec![],
             track_events: false,
             invariants: vec![],
+            track_variables: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(

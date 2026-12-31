@@ -182,6 +182,28 @@ fn scenario_report_inner(
         "final_state": final_state,
         "samples": samples,
     });
+    if !result.samples_multi.is_empty() {
+        let mut multi = serde_json::Map::new();
+        for (name, series) in &result.samples_multi {
+            multi.insert(
+                name.clone(),
+                serde_json::json!({
+                    "count": series.len(),
+                    "mean": sample_mean(series),
+                    "p50": percentile(series, 50.0),
+                    "p90": percentile(series, 90.0),
+                }),
+            );
+        }
+        report["samples_multi"] = serde_json::Value::Object(multi);
+    }
+    report["provenance"] = serde_json::json!({
+        "seed": seed,
+        "streams_used": result.streams_used,
+        "engine_version": env!("CARGO_PKG_VERSION"),
+        "attempts_done": result.attempts_done,
+        "stopped_by": result.stopped_by,
+    });
     if scenario.track_events {
         report["trace"] = serde_json::json!(
             result
@@ -471,6 +493,7 @@ pub fn pareto_frontier(
     values2: &[f64],
     track1: &str,
     track2: &str,
+    max_obj2: Option<f64>,
     seed: u64,
 ) -> Result<serde_json::Value> {
     if values1.is_empty() || values2.is_empty() {
@@ -530,16 +553,19 @@ pub fn pareto_frontier(
             objectives.push((obj1, obj2, i, j));
         }
     }
+    let feasible = |obj2: f64| max_obj2.is_none_or(|max| obj2 <= max);
     let frontier: Vec<usize> = objectives
         .iter()
         .enumerate()
         .filter(|(index, (o1, o2, _, _))| {
-            !objectives
-                .iter()
-                .enumerate()
-                .any(|(other_index, (p1, p2, _, _))| {
-                    other_index != *index && dominates((*p1, *p2), (*o1, *o2))
-                })
+            feasible(*o2)
+                && !objectives
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, p2, _, _))| feasible(*p2))
+                    .any(|(other_index, (p1, p2, _, _))| {
+                        other_index != *index && dominates((*p1, *p2), (*o1, *o2))
+                    })
         })
         .map(|(index, _)| index)
         .collect();
@@ -548,6 +574,7 @@ pub fn pareto_frontier(
             "index": index,
             "values": { variable1: values1[*i], variable2: values2[*j] },
             "objectives": [obj1, obj2],
+            "feasible": feasible(*obj2),
             "pareto": frontier.contains(&index),
         }));
     }
@@ -558,6 +585,74 @@ pub fn pareto_frontier(
         "seed": seed,
         "points": points,
         "frontier": frontier,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_until_stable(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    track_variable: &str,
+    min_runs: u64,
+    max_runs: u64,
+    relative_tolerance: f64,
+    seed: u64,
+) -> Result<serde_json::Value> {
+    if min_runs < 2 || max_runs < min_runs {
+        return Err(CoreError::Validation(
+            "run_until_stable requires 2 <= min_runs <= max_runs".to_string(),
+        ));
+    }
+    if !relative_tolerance.is_finite() || relative_tolerance <= 0.0 {
+        return Err(CoreError::Validation(
+            "run_until_stable requires a positive finite relative tolerance".to_string(),
+        ));
+    }
+    let curves = curves_map(&project.curves)?;
+    let entities = project_entities(project);
+    let mut tracked_scenario = scenario.clone();
+    tracked_scenario.track_variable = Some(track_variable.to_string());
+    let mut run_means: Vec<f64> = Vec::new();
+    let mut runs_done: u64 = 0;
+    let mut reason = "max_runs";
+    while runs_done < max_runs {
+        let mut rng = SeededRng::new(seed.wrapping_add(runs_done));
+        let result = lootloop_core::run_scenario_with_entities(
+            &project.sources,
+            &tracked_scenario,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            entities.clone(),
+            &mut rng,
+        )?;
+        let Some(run_mean) = sample_mean(&result.samples) else {
+            return Err(CoreError::Validation(format!(
+                "run_until_stable produced no samples for {track_variable}"
+            )));
+        };
+        run_means.push(run_mean);
+        runs_done += 1;
+        if runs_done >= min_runs && lootloop_core::mean_is_stable(&run_means, relative_tolerance) {
+            reason = "stable";
+            break;
+        }
+    }
+    let stable = reason == "stable";
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "run_until_stable",
+        "stable": stable,
+        "reason": reason,
+        "runs": runs_done,
+        "min_runs": min_runs,
+        "max_runs": max_runs,
+        "relative_tolerance": relative_tolerance,
+        "mean_of_run_means": sample_mean(&run_means),
+        "ci95_of_run_means": lootloop_core::t_confidence_interval(&run_means, 0.95),
+        "ci95_method": "Student-t (mean of per-run means)",
+        "seed": seed,
+        "track_variable": track_variable,
     }))
 }
 
@@ -1715,6 +1810,7 @@ mod tests {
             &[0.0, 10.0],
             "hits",
             "score",
+            None,
             7,
         )
         .unwrap();
@@ -1723,6 +1819,41 @@ mod tests {
         let point = &result["points"][frontier[0].as_u64().unwrap() as usize];
         assert_eq!(point["values"]["rate"], serde_json::json!(1.0));
         assert_eq!(point["values"]["bonus"], serde_json::json!(10.0));
+    }
+
+    #[test]
+    fn run_until_stable_reports_reason() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "stable-test", "name": "Stable", "items": [], "categories": [],
+            "variables": [
+              {"id": "hits", "name": "Hits", "label": "Hits", "role": "state", "kind": "number", "default": 0}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "roll", "name": "Roll", "kind": "chance", "probability": 0.5,
+               "outcomes": [{"id": "hit", "enabled": true, "condition": "success",
+                 "effects": [{"type": "add", "variable": "hits", "value": 1}]}]}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "run", "name": "Run", "source_id": "roll", "attempts": 20,
+               "track_variable": "hits", "stop_conditions": []}
+            ],
+            "assertions": []
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        let stable =
+            run_until_stable(&project, &project.scenarios[0], "hits", 2, 50, 10.0, 7).unwrap();
+        assert_eq!(stable["stable"], serde_json::json!(true));
+        assert_eq!(stable["reason"], serde_json::json!("stable"));
+        let exhausted =
+            run_until_stable(&project, &project.scenarios[0], "hits", 2, 3, 0.0001, 7).unwrap();
+        assert_eq!(exhausted["stable"], serde_json::json!(false));
+        assert_eq!(exhausted["reason"], serde_json::json!("max_runs"));
+        assert_eq!(exhausted["runs"], serde_json::json!(3));
     }
 
     #[test]
