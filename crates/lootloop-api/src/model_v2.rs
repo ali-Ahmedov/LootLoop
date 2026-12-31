@@ -901,6 +901,49 @@ mod tests {
     }
 
     #[test]
+    fn exact_agrees_with_simulation_within_mc_band() {
+        const N: f64 = 20_000.0;
+        let band = |p: f64| (4.0 * (p * (1.0 - p) / N).sqrt()).max(0.005);
+
+        let mut project = parse_project_v2(D20_CASE).unwrap();
+        project.scenarios[0].attempts = Some(FormulaOrValue::literal(N));
+        let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
+        let p = report["exact"]["exact_success_probability"]
+            .as_f64()
+            .unwrap();
+        let wins = report["final_state"]["wins"].as_f64().unwrap();
+        let simulated = wins / N;
+        assert!(
+            (simulated - p).abs() <= band(p),
+            "d20: simulated {simulated} vs exact {p} outside band {}",
+            band(p)
+        );
+
+        let mut project = parse_project_v2(LOOT_CASE).unwrap();
+        project.scenarios[0].attempts = Some(FormulaOrValue::literal(N));
+        let report = scenario_report(&project, &project.scenarios[0], 7).unwrap();
+        let p = exact_table_item_probability_for_test(&project);
+        let simulated = report["grants_total"]["sword"].as_f64().unwrap_or(0.0) / N;
+        assert!(
+            (simulated - p).abs() <= band(p),
+            "loot sword: simulated {simulated} vs exact {p} outside band {}",
+            band(p)
+        );
+    }
+
+    fn exact_table_item_probability_for_test(project: &ProjectV2) -> f64 {
+        let ctx = EvalContext::new(project.variables.clone(), HashMap::new(), HashMap::new());
+        lootloop_core::exact_table_item_probability(
+            &project.sources,
+            &project.sources[0].id,
+            "sword",
+            &project.variables,
+            &ctx,
+        )
+        .unwrap()
+    }
+
+    #[test]
     fn v1_fixture_migrates_to_valid_v2() {
         const V1_BOSS: &str = include_str!("../../../fixtures/v1/classic-boss-weighted.json");
         let project = migrate_v1_json(V1_BOSS).unwrap();
