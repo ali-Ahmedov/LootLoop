@@ -122,7 +122,9 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD (counts in final commit):
+Full workspace suite green at HEAD: 188 core + 46 api + 15 cli
+(+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
+= 261 Rust tests, plus 27 frontend tests. Coverage includes
 core unit/integration tests incl. distribution moment checks,
 transaction rollback, scheduler ordering/caps, RNG stream
 isolation, aggregate freshness after mutation, solver/Pareto
