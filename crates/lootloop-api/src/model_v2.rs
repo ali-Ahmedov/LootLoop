@@ -31,6 +31,11 @@ fn exact_section(
     scenario: &ScenarioDef,
     ctx: &EvalContext,
 ) -> Result<serde_json::Value> {
+    if !scenario.steps.is_empty() {
+        return Ok(serde_json::json!({
+            "unsupported": "exact queries do not support activity sequences (scenario steps)"
+        }));
+    }
     let mut exact = match exact_source_success_probability(
         &project.sources,
         &scenario.source_id,
@@ -497,6 +502,14 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
                 "project.scenarios[{i}].profile_id: scenario {} references unknown profile {profile_id}",
                 scenario.id
             )));
+        }
+        for (j, step) in scenario.steps.iter().enumerate() {
+            if !project.sources.iter().any(|s| s.id == step.source_id) {
+                return Err(CoreError::Validation(format!(
+                    "project.scenarios[{i}].steps[{j}].source_id: scenario {} step {} references unknown source {}",
+                    scenario.id, j, step.source_id
+                )));
+            }
         }
     }
     let mut seen_assertions: Vec<&str> = Vec::new();

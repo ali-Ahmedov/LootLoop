@@ -256,7 +256,18 @@
         "hours": { "$ref": "#/$defs/formulaOrValue" },
         "attempts_per_hour": { "$ref": "#/$defs/formulaOrValue" },
         "track_variable": { "type": "string" },
-        "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } }
+        "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source_id", "attempts"],
+            "properties": {
+              "source_id": { "type": "string" },
+              "attempts": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
       }
     },
     "stopCondition": {

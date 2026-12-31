@@ -45,6 +45,8 @@ pub struct ScenarioDef {
     pub stop_conditions: Vec<StopCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track_variable: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ActivityStep>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,6 +182,42 @@ fn run_scenario_inner(
     options: RunInnerOptions,
 ) -> Result<RunResult> {
     let cancel = options.cancel;
+    if !scenario.steps.is_empty() && options.initial_state.is_none() {
+        let results = run_activity_sequence(
+            sources,
+            scenario,
+            &scenario.steps.clone(),
+            defs,
+            profiles,
+            curves,
+            rng,
+        )?;
+        let mut attempts_done = 0u64;
+        let mut grants_total: std::collections::BTreeMap<String, f64> =
+            std::collections::BTreeMap::new();
+        let mut samples = Vec::new();
+        let mut final_state = std::collections::BTreeMap::new();
+        for result in results {
+            attempts_done += result.attempts_done;
+            for (item, quantity) in &result.grants_total {
+                *grants_total.entry(item.clone()).or_insert(0.0) += quantity;
+            }
+            samples.extend(result.samples);
+            final_state = result.final_state;
+            if let Some(flag) = cancel
+                && flag.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Err(CoreError::Cancelled);
+            }
+        }
+        return Ok(RunResult {
+            attempts_done,
+            grants_total,
+            final_state,
+            stopped_by: None,
+            samples,
+        });
+    }
     let inputs = merged_inputs(scenario, profiles)?;
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves);
     ctx.validate()
@@ -521,7 +559,7 @@ fn run_repeated_inner(
     Ok(results)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActivityStep {
     pub source_id: String,
     pub attempts: u64,
@@ -546,6 +584,7 @@ pub fn run_activity_sequence(
     let mut carried_state: Option<HashMap<String, Value>> = None;
     for step in steps {
         let mut step_scenario = template.clone();
+        step_scenario.steps = Vec::new();
         step_scenario.source_id = step.source_id.clone();
         step_scenario.attempts = Some(FormulaOrValue::literal(step.attempts as f64));
         step_scenario.stop_conditions = Vec::new();
@@ -729,6 +768,7 @@ mod tests {
                 item: "gem".to_string(),
                 quantity: FormulaOrValue::literal(1.0),
             }],
+            steps: vec![],
         };
         for seed in [1u64, 2, 3, 99] {
             let mut rng = SeededRng::new(seed);
@@ -782,6 +822,7 @@ mod tests {
                 variable: "xp".to_string(),
                 value: FormulaOrValue::literal(100.0),
             }],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -814,6 +855,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -842,6 +884,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         assert!(
@@ -885,6 +928,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -933,6 +977,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let values = vec![Value::Num(0.0), Value::Num(1.0)];
         let rows = run_sweep(
@@ -973,6 +1018,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         for variable in ["xp", "double_p", "missing"] {
             let spec = SweepSpec {
@@ -1009,6 +1055,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let first = run_repeated(
             &[chance_source(0.5)],
@@ -1065,6 +1112,7 @@ mod tests {
             hours: Some(FormulaOrValue::literal(1.0)),
             attempts_per_hour: Some(FormulaOrValue::literal(10.0)),
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1102,6 +1150,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1145,6 +1194,7 @@ mod tests {
                 variable: "xp_double".to_string(),
                 value: FormulaOrValue::literal(100.0),
             }],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1176,6 +1226,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let preset = AtomicBool::new(true);
         let mut rng = SeededRng::new(1);
@@ -1267,6 +1318,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1294,6 +1346,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1359,6 +1412,7 @@ mod tests {
             hours: None,
             attempts_per_hour: None,
             stop_conditions: vec![],
+            steps: vec![],
         };
         let steps = vec![
             ActivityStep {
@@ -1372,7 +1426,7 @@ mod tests {
         ];
         let mut rng = SeededRng::new(1);
         let results = run_activity_sequence(
-            &[grind, spend],
+            &[grind.clone(), spend.clone()],
             &template,
             &steps,
             &defs,
@@ -1385,6 +1439,21 @@ mod tests {
         assert_eq!(results[0].final_state["xp"].as_num().unwrap(), 100.0);
         assert_eq!(results[1].grants_total["gem"], 2.0);
         assert_eq!(results[1].final_state["xp"].as_num().unwrap(), 0.0);
+        let mut stepped = template.clone();
+        stepped.steps = steps.clone();
+        let mut rng = SeededRng::new(1);
+        let aggregated = run_scenario(
+            &[grind, spend],
+            &stepped,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(aggregated.attempts_done, 12);
+        assert_eq!(aggregated.grants_total["gem"], 2.0);
+        assert_eq!(aggregated.final_state["xp"].as_num().unwrap(), 0.0);
         assert!(
             run_activity_sequence(
                 &[chance_source(1.0)],
@@ -1412,6 +1481,7 @@ mod tests {
             hours: Some(FormulaOrValue::literal(2.5)),
             attempts_per_hour: Some(FormulaOrValue::literal(100.0)),
             stop_conditions: vec![],
+            steps: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(

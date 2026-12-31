@@ -127,6 +127,12 @@ Exactly one of:
 attempts_per_hour?, track_variable?, stop_conditions[]}`
 (`attempts`, `hours`, `attempts_per_hour` are formula-or-value).
 
+Optional `steps: [{source_id, attempts}]` turns the scenario into an
+activity sequence: when present it overrides `source_id`/`attempts`,
+state carries across steps, the template's stop conditions do not
+apply per step, and the run result aggregates attempts/grants/samples
+across steps. Exact queries report activity sequences as unsupported.
+
 Effective duration is the minimum of all present duration fields
 (`hours × attempts_per_hour` must be a non-negative integer).
 Stop conditions end a run early: `{kind: "attempts", count}`,
