@@ -49,19 +49,20 @@ adaptive run-until-stable (api); classification levels incl.
 CONTRACTS_VALID; traces; provenance blocks; exact probabilities
 for supported cases with explicit Unsupported otherwise.
 
-Partial: units (conversion-aware dimensional validation via
-declared unit defs; values stay plain numbers, conversions are
-authored in formulas); entity references (typed `reference`
-properties with integrity validation and ref-filtered aggregates;
-no reference-typed formula values); subsystem contracts
-(required inputs + declared outputs, no unit bindings); scheduler
-(attempt-clock with named domains; no sub-attempt timestamps);
-streams (counter-derived seeds, not persistent substream objects);
-optimization (single-objective bisection assumes monotonicity —
-bracket failure is reported, never silently returned; Pareto is
-max/max with an optional objective-2 constraint); statistics
-(adaptive budgets and rare-event Wilson estimation exist in the
-api; no importance sampling).
+Partial: units (conversion-aware validation plus runtime
+`convert()` in formulas; values stay plain numbers, compound
+dimensions like m/s are not tracked); entity references (typed
+properties usable in formulas via `prop()`/`exists()` traversal;
+references are string ids, not a distinct value type); subsystem
+contracts (required inputs + declared outputs, no unit bindings);
+scheduler (attempt-clock with named domains; no sub-attempt
+timestamps); streams (counter-derived seeds, not persistent
+substream objects); optimization (single-objective bisection
+assumes monotonicity — bracket failure is reported; Pareto
+supports per-objective minimize/maximize directions plus an
+objective constraint); statistics (adaptive budgets and
+rare-event Wilson estimation exist in the api; no importance
+sampling, no formula-step cost model).
 
 Not implemented: entity collections mutation _during_ iteration
 semantics beyond sequential effects; continuous time/integration;
@@ -126,9 +127,9 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD: 196 core + 47 api + 15 cli
+Full workspace suite green at HEAD: 201 core + 47 api + 15 cli
 (+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
-= 270 Rust tests, plus 27 frontend tests. Coverage includes
+= 275 Rust tests, plus 27 frontend tests. Coverage includes
 adversarial property tests (scheduler ordering over randomized
 schedules, transfer conservation/atomicity over 200 seeded
 cases, aggregate order-independence, metamorphic unused-definition
