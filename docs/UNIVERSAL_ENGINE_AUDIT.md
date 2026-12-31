@@ -171,6 +171,36 @@ exit-code taxonomy, `--json-errors`.
   adds true level-up/quest/sell-all progression wiring. All run
   through the same core engine with no genre code.
 
+## Structural wave 2 (2026-12-31, same session)
+
+- §3.2/3.3 entities: `entity_defs` + `entity_instances` in the
+  project model; derived variables may use
+  `aggregate: {entity, property, op: sum|avg|min|max|count,
+filter_property}` over instance collections (store benchmark
+  carries 24 customer instances). Instances are static per run —
+  no per-instance mutation effects yet.
+- §3.5 time: discrete-event `Scheduler` (time-ordered heap, FIFO
+  ties, cancellation) wired into scenarios via `events` +
+  `time_step`: events fire before attempts when due, recurring
+  events reschedule from scheduled time (no drift), `max_fires`
+  supported. Clock advances per attempt (not continuous).
+- §3.7 streams: per-source named RNG streams derived from
+  (root seed, stream name, per-stream counter); isolated from the
+  shared stream (tested). Counter-based derivation, not a
+  persistent substream object across steps.
+- §3.8 statistics: `variance`, Student-t CI, Wilson binomial CI,
+  seeded bootstrap CI, Pearson correlation, mean-stability check.
+  Solver CI output labels its method (normal approximation).
+- §3.9 optimization: `pareto_frontier` over two-variable grids
+  (maximize both tracked means, non-dominated set) via
+  `lootloop-cli pareto`. Maximization only; no constraints solver.
+- §4 contracts: `subsystems[]` declares scenario + required input
+  variables; validated in `validate` and reported as
+  `CONTRACTS_VALID` by `classify`.
+- §6 traces: optional per-attempt `track_events` records
+  {attempt, source, success/skipped, grants} (capped 100k) in
+  `run`/`report` output.
+
 ## Known limitations (documented, not hidden)
 
 - No entity instances/collections: N entities = N flat variables
