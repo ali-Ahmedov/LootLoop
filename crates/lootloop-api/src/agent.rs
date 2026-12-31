@@ -455,6 +455,40 @@ mod tests {
     }
 
     #[test]
+    fn end_to_end_propose_apply_compare() {
+        let mut session = AgentSession::from_json(EXTERNAL).unwrap();
+        let baseline = execute_operation(
+            session.project(),
+            &serde_json::json!({"op": "run", "scenario": "trading-week", "seed": 42}),
+        )
+        .unwrap();
+        let baseline_cash = baseline["final_state"]["cash"].as_f64().unwrap();
+        let record = session
+            .propose(
+                ChangeKind::SetScenarioInput {
+                    scenario: "trading-week".to_string(),
+                    variable: "price_multiplier".to_string(),
+                    value: FormulaValue::Num(1.15),
+                },
+                "premium pricing experiment",
+            )
+            .unwrap();
+        assert_eq!(record.validation["valid"], serde_json::json!(true));
+        session.apply(&record.id).unwrap();
+        let candidate = execute_operation(
+            session.project(),
+            &serde_json::json!({"op": "run", "scenario": "trading-week", "seed": 42}),
+        )
+        .unwrap();
+        let candidate_cash = candidate["final_state"]["cash"].as_f64().unwrap();
+        assert_ne!(baseline_cash, candidate_cash);
+        assert_eq!(session.changes().len(), 1);
+        assert_eq!(session.changes()[0].status, "applied");
+        assert_eq!(session.changes()[0].reason, "premium pricing experiment");
+        let _ = session.to_json().unwrap();
+    }
+
+    #[test]
     fn execute_operations_against_engine() {
         let project = parse_project_v2(EXTERNAL).unwrap();
         let catalog = operation_catalog();

@@ -127,9 +127,9 @@ seed+config reproduction (documented as the replay contract).
 
 ## Test & verification report
 
-Full workspace suite green at HEAD: 204 core + 48 api + 15 cli
+Full workspace suite green at HEAD: 205 core + 53 api + 15 cli
 (+1 cli end-to-end) + 8 store + 2 api end-to-end + 1 presets
-= 279 Rust tests, plus 27 frontend tests. Coverage includes
+= 285 Rust tests, plus 29 frontend tests. Coverage includes
 adversarial property tests (scheduler ordering over randomized
 schedules, transfer conservation/atomicity over 200 seeded
 cases, aggregate order-independence, metamorphic unused-definition
@@ -174,6 +174,34 @@ interactions:
 Freeze policy going forward: presets/benchmarks are the
 regression suite; new engine capability requires a benchmark or
 test that cannot be expressed today, recorded here first.
+
+## Agent-first phase (2026-12-31, after freeze)
+
+The engine stayed frozen; the agent layer landed beside it:
+
+- **Milestone 0 audit** (`docs/NEXT_PHASE_AUDIT.md`): verified
+  HEAD/baselines, mapped api/CLI/Tauri/frontend capabilities.
+- **Milestone 1 external validation**
+  (`benchmarks/external-validation/multi-location.v2.json`,
+  `docs/EXTERNAL_MODEL_VALIDATION.md`): a two-location management
+  simulation (references, aggregates, Poisson demand, scheduled
+  restock/breakdown/repair/expenses, invariants, subsystem
+  contract) with adversarial variants; exposed and fixed a
+  repeated-runs entity-state leak.
+- **Milestones 2–3 agent interface** (`lootloop-api/src/agent.rs`,
+  `docs/AGENT_INTERFACE.md`, `lootloop-cli agent-catalog`):
+  operation catalog (validate/classify/explain/run/report/sweep/
+  solve/pareto + change ops with mutation/execution/determinism
+  flags), auditable proposals (clone-validate-apply/reject,
+  baseline preserved), end-to-end propose→apply→compare test.
+  No LLM provider is wired in — the provider stays external and
+  maps natural language onto these operations.
+- **Milestones 4–5 UI (minimal, adjustable):** theme tokens in
+  `App.css` (`--glass-bg`, `--glass-blur`, `--accent`, `--radius`)
+  ready for design-repo restyling, plus a model inspector in the
+  V2 panel (entity defs/instances/subsystems from the loaded
+  model). Full conversation workspace, graph visualization, and
+  chart suite remain future work on top of these tokens.
 
 ## Verdict
 
