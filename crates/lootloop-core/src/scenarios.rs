@@ -770,6 +770,9 @@ mod tests {
             target: None,
             draws: None,
             replacement: None,
+            mean: None,
+            stddev: None,
+            rate: None,
             outcomes: vec![],
         }
     }

@@ -83,7 +83,11 @@ keep_mode?, keep_count?, target?, draws?, draws_range?,
 replacement?, outcomes[]}` — numeric fields are formula-or-value.
 
 Kinds: `chance` (`probability`), `integer_range`/`decimal_range`
-(`min`, `max`; integer ranges are inclusive), `dice` (`count`
+(`min`, `max`; integer ranges are inclusive), `normal` (`mean`,
+`stddev`; Box–Muller), `poisson` (`mean` = λ; inter-arrival), and
+`exponential` (`rate`; inverse-CDF) — the distribution kinds expose
+`roll_value` and always-true `success`, like ranges; exact expected
+roll value is mean / λ / 1÷rate, `dice` (`count`
 1..100, `sides` ≥ 2, `modifier`, `keep: {mode, count}` or
 `keep_mode`/`keep_count`, `target`), and the table kinds
 `weighted_single`, `independent_rolls`, `multiple_weighted`

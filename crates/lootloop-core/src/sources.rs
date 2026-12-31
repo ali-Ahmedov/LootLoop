@@ -6,7 +6,10 @@ use crate::dice::{DiceSpec, KeepMode, roll_dice};
 use crate::error::{CoreError, Result};
 use crate::formula::Value;
 use crate::model::{Outcome as V1Outcome, QuantityRange, RewardTable, SelectionConfig};
-use crate::ranges::{roll_chance, roll_decimal_range, roll_integer_range};
+use crate::ranges::{
+    roll_chance, roll_decimal_range, roll_exponential, roll_integer_range, roll_normal,
+    roll_poisson,
+};
 use crate::rng::SeededRng;
 use crate::selection::attempt as v1_attempt;
 use crate::variables::{EvalContext, FormulaOrValue, VarRole, VariableDef};
@@ -24,6 +27,9 @@ pub enum SourceKind {
     WeightedSingle,
     IndependentRolls,
     MultipleWeighted,
+    Normal,
+    Poisson,
+    Exponential,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,6 +149,12 @@ pub struct SourceDef {
     pub draws_range: Option<crate::model::QuantityRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replacement: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean: Option<FormulaOrValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stddev: Option<FormulaOrValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<FormulaOrValue>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeDef>,
 }
@@ -319,6 +331,48 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 ));
             }
         }
+        SourceKind::Normal => {
+            required(&source.mean, &source.id, "mean")?;
+            let stddev = required(&source.stddev, &source.id, "stddev")?;
+            if let FormulaOrValue::Literal(v) = stddev
+                && (!v.is_finite() || *v < 0.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("normal stddev literal {v} must be finite and >= 0"),
+                ));
+            }
+            if let Some(FormulaOrValue::Literal(v)) = &source.mean
+                && !v.is_finite()
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("normal mean literal {v} must be finite"),
+                ));
+            }
+        }
+        SourceKind::Poisson => {
+            let mean = required(&source.mean, &source.id, "mean")?;
+            if let FormulaOrValue::Literal(v) = mean
+                && (!v.is_finite() || *v < 0.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("poisson lambda literal {v} must be finite and >= 0"),
+                ));
+            }
+        }
+        SourceKind::Exponential => {
+            let rate = required(&source.rate, &source.id, "rate")?;
+            if let FormulaOrValue::Literal(v) = rate
+                && (!v.is_finite() || *v <= 0.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("exponential rate literal {v} must be finite and > 0"),
+                ));
+            }
+        }
         SourceKind::WeightedSingle
         | SourceKind::IndependentRolls
         | SourceKind::MultipleWeighted => {
@@ -360,6 +414,9 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
             &source.dice_modifier,
             &source.target,
             &source.draws,
+            &source.mean,
+            &source.stddev,
+            &source.rate,
         ]
         .into_iter()
         .flatten(),
@@ -378,7 +435,11 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
     }
     let allowed_roll_names: &[&str] = match source.kind {
         SourceKind::Chance => &["success"],
-        SourceKind::IntegerRange | SourceKind::DecimalRange => &["roll_value", "success"],
+        SourceKind::IntegerRange
+        | SourceKind::DecimalRange
+        | SourceKind::Normal
+        | SourceKind::Poisson
+        | SourceKind::Exponential => &["roll_value", "success"],
         SourceKind::Dice => {
             if source.target.is_some() {
                 &[
@@ -595,6 +656,21 @@ pub fn exact_source_success_probability(
             validate_range_bounds(entry_id, source.kind, bounds[0], bounds[1])?;
             Ok(1.0)
         }
+        SourceKind::Normal | SourceKind::Poisson | SourceKind::Exponential => {
+            for (field, name) in [
+                (&source.mean, "mean"),
+                (&source.stddev, "stddev"),
+                (&source.rate, "rate"),
+            ] {
+                if let Some(field) = field {
+                    if field_reads_state(field, defs) {
+                        return Err(unsupported_exact(entry_id, name));
+                    }
+                    eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+                }
+            }
+            Ok(1.0)
+        }
         SourceKind::Dice => {
             let resolve_int = |field: &FormulaOrValue, name: &str| -> Result<i64> {
                 if field_reads_state(field, defs) {
@@ -793,6 +869,46 @@ pub fn exact_expected_roll_value(
                 .collect::<Result<Vec<f64>>>()?;
             validate_range_bounds(entry_id, source.kind, bounds[0], bounds[1])?;
             Ok(bounds[0] * 0.5 + bounds[1] * 0.5)
+        }
+        SourceKind::Normal => {
+            let mean_f = required(&source.mean, entry_id, "mean")?;
+            let stddev_f = required(&source.stddev, entry_id, "stddev")?;
+            if field_reads_state(mean_f, defs) || field_reads_state(stddev_f, defs) {
+                return Err(unsupported_exact(entry_id, "normal parameters read state"));
+            }
+            let mean = eval_num(ctx, &empty_state, &empty_roll, entry_id, mean_f)?;
+            let stddev = eval_num(ctx, &empty_state, &empty_roll, entry_id, stddev_f)?;
+            roll_normal(mean, stddev, &mut SeededRng::new(0))
+                .map_err(|e| validation(entry_id, e.to_string()))?;
+            Ok(mean)
+        }
+        SourceKind::Poisson => {
+            let field = required(&source.mean, entry_id, "mean")?;
+            if field_reads_state(field, defs) {
+                return Err(unsupported_exact(entry_id, "poisson lambda reads state"));
+            }
+            let lambda = eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+            if !lambda.is_finite() || lambda < 0.0 {
+                return Err(validation(
+                    entry_id,
+                    format!("poisson lambda {lambda} must be finite and >= 0"),
+                ));
+            }
+            Ok(lambda)
+        }
+        SourceKind::Exponential => {
+            let field = required(&source.rate, entry_id, "rate")?;
+            if field_reads_state(field, defs) {
+                return Err(unsupported_exact(entry_id, "exponential rate reads state"));
+            }
+            let rate = eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+            if !rate.is_finite() || rate <= 0.0 {
+                return Err(validation(
+                    entry_id,
+                    format!("exponential rate {rate} must be finite and > 0"),
+                ));
+            }
+            Ok(1.0 / rate)
         }
         SourceKind::Dice => {
             let resolve_int = |field: &FormulaOrValue, name: &str| -> Result<i64> {
@@ -1186,6 +1302,55 @@ fn attempt_inner(
             roll.insert("success".to_string(), Value::Bool(true));
             (true, Some(value), Vec::new(), Vec::new())
         }
+        SourceKind::Normal => {
+            let mean = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.mean, entry_id, "mean")?,
+            )?;
+            let stddev = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.stddev, entry_id, "stddev")?,
+            )?;
+            let value =
+                roll_normal(mean, stddev, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value), Vec::new(), Vec::new())
+        }
+        SourceKind::Poisson => {
+            let lambda = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.mean, entry_id, "mean")?,
+            )?;
+            let value =
+                roll_poisson(lambda, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value as f64));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value as f64), Vec::new(), Vec::new())
+        }
+        SourceKind::Exponential => {
+            let rate = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.rate, entry_id, "rate")?,
+            )?;
+            let value =
+                roll_exponential(rate, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value), Vec::new(), Vec::new())
+        }
         SourceKind::Dice => {
             let count = as_int(
                 eval_num(
@@ -1553,6 +1718,9 @@ mod tests {
                         source: "xp-range".to_string(),
                     }],
                 }],
+                mean: None,
+                stddev: None,
+                rate: None,
             },
             SourceDef {
                 id: "xp-range".to_string(),
@@ -1585,6 +1753,9 @@ mod tests {
                         value: FormulaOrValue::formula("roll_value"),
                     }],
                 }],
+                mean: None,
+                stddev: None,
+                rate: None,
             },
         ]
     }
@@ -1664,6 +1835,9 @@ mod tests {
                     }],
                 },
             ],
+            mean: None,
+            stddev: None,
+            rate: None,
         }];
         let ctx = ctx_with(vec![
             VariableDef::input("level", VarKind::Number, Value::Num(3.0)),
@@ -1722,6 +1896,9 @@ mod tests {
                     quantity: GrantQuantity::amount(FormulaOrValue::literal(1.0)),
                 }],
             }],
+            mean: None,
+            stddev: None,
+            rate: None,
         }];
         let ctx = ctx_with(vec![
             VariableDef::state("counter_since_drop", VarKind::Number, Value::Num(0.0)),

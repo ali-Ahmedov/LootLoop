@@ -46,6 +46,67 @@ pub fn roll_decimal_range(min: f64, max: f64, rng: &mut SeededRng) -> Result<f64
     Ok(value.clamp(min, max))
 }
 
+pub fn roll_normal(mean: f64, stddev: f64, rng: &mut SeededRng) -> Result<f64> {
+    if !mean.is_finite() || !stddev.is_finite() || stddev < 0.0 {
+        return Err(CoreError::Validation(
+            "normal mean must be finite and stddev finite and >= 0".to_string(),
+        ));
+    }
+    if stddev == 0.0 {
+        return Ok(mean);
+    }
+    let u1 = 1.0 - rng.next_unit();
+    let u2 = rng.next_unit();
+    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+    let value = mean + stddev * z;
+    if !value.is_finite() {
+        return Err(CoreError::Validation(
+            "normal roll is not finite".to_string(),
+        ));
+    }
+    Ok(value)
+}
+
+pub fn roll_poisson(lambda: f64, rng: &mut SeededRng) -> Result<i64> {
+    if !lambda.is_finite() || lambda < 0.0 {
+        return Err(CoreError::Validation(
+            "poisson lambda must be finite and >= 0".to_string(),
+        ));
+    }
+    if lambda == 0.0 {
+        return Ok(0);
+    }
+    let mut t = 0.0f64;
+    let mut count: i64 = 0;
+    loop {
+        t += -(1.0 - rng.next_unit()).ln() / lambda;
+        if t > 1.0 {
+            return Ok(count);
+        }
+        count += 1;
+        if count > 10_000_000 {
+            return Err(CoreError::Validation(
+                "poisson roll exceeded iteration cap".to_string(),
+            ));
+        }
+    }
+}
+
+pub fn roll_exponential(rate: f64, rng: &mut SeededRng) -> Result<f64> {
+    if !rate.is_finite() || rate <= 0.0 {
+        return Err(CoreError::Validation(
+            "exponential rate must be finite and > 0".to_string(),
+        ));
+    }
+    let value = -(1.0 - rng.next_unit()).ln() / rate;
+    if !value.is_finite() {
+        return Err(CoreError::Validation(
+            "exponential roll is not finite".to_string(),
+        ));
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +174,52 @@ mod tests {
         }
         let shifted = roll_integer_range(i64::MAX - 2, i64::MAX, &mut rng).unwrap();
         assert!((i64::MAX - 2..=i64::MAX).contains(&shifted));
+    }
+
+    #[test]
+    fn normal_mean_and_stddev_match() {
+        let mut rng = SeededRng::new(4);
+        let trials = 20_000;
+        let values: Vec<f64> = (0..trials)
+            .map(|_| roll_normal(10.0, 2.0, &mut rng).unwrap())
+            .collect();
+        let mean = values.iter().sum::<f64>() / trials as f64;
+        let var = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / trials as f64;
+        assert!((9.9..=10.1).contains(&mean), "mean {mean}");
+        assert!((3.6..=4.4).contains(&var), "var {var}");
+        assert_eq!(roll_normal(3.0, 0.0, &mut rng).unwrap(), 3.0);
+        assert!(roll_normal(0.0, -1.0, &mut rng).is_err());
+    }
+
+    #[test]
+    fn poisson_mean_matches_lambda() {
+        let mut rng = SeededRng::new(6);
+        let trials = 20_000;
+        let total: i64 = (0..trials)
+            .map(|_| roll_poisson(4.0, &mut rng).unwrap())
+            .sum();
+        let mean = total as f64 / trials as f64;
+        assert!((3.85..=4.15).contains(&mean), "mean {mean}");
+        assert_eq!(roll_poisson(0.0, &mut rng).unwrap(), 0);
+        assert!(roll_poisson(-1.0, &mut rng).is_err());
+        let mut a = SeededRng::new(6);
+        let mut b = SeededRng::new(6);
+        assert_eq!(
+            roll_poisson(4.0, &mut a).unwrap(),
+            roll_poisson(4.0, &mut b).unwrap()
+        );
+    }
+
+    #[test]
+    fn exponential_mean_matches_inverse_rate() {
+        let mut rng = SeededRng::new(8);
+        let trials = 20_000;
+        let total: f64 = (0..trials)
+            .map(|_| roll_exponential(2.0, &mut rng).unwrap())
+            .sum();
+        let mean = total / trials as f64;
+        assert!((0.46..=0.54).contains(&mean), "mean {mean}");
+        assert!(roll_exponential(0.0, &mut rng).is_err());
     }
 
     #[test]

@@ -49,7 +49,10 @@ pub use model_v2::{
     CategoryV2, CurveDef, CurvePoint, ItemPropertyValue, ItemV2, PresetAssertion, ProfileDef,
     ProjectV2, SCHEMA_VERSION_V2, curves_map, evaluate_item_property,
 };
-pub use ranges::{roll_chance, roll_decimal_range, roll_integer_range};
+pub use ranges::{
+    roll_chance, roll_decimal_range, roll_exponential, roll_integer_range, roll_normal,
+    roll_poisson,
+};
 pub use rng::SeededRng;
 pub use scenarios::{
     ActivityStep, RepeatedRuns, RunResult, ScenarioDef, StopCondition, SweepRow, SweepSpec,
