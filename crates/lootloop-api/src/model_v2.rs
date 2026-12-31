@@ -758,6 +758,7 @@ pub fn migrate_v1_project_with_report(
         assertions: Vec::new(),
         entity_defs: Vec::new(),
         entity_instances: Vec::new(),
+        subsystems: Vec::new(),
     };
     (project, warnings)
 }
@@ -797,6 +798,14 @@ pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
         serde_json::json!({
             "passed": config_result.is_ok(),
             "evidence": config_result.err().map(|e| e.to_string()),
+        }),
+    );
+    let contracts_result = validate_subsystems(project);
+    levels.insert(
+        "CONTRACTS_VALID".to_string(),
+        serde_json::json!({
+            "passed": contracts_result.is_ok(),
+            "evidence": contracts_result.err().map(|e| e.to_string()),
         }),
     );
     let first_scenario = project.scenarios.first();
@@ -969,6 +978,47 @@ fn validate_entities(project: &ProjectV2) -> Result<()> {
     Ok(())
 }
 
+fn validate_subsystems(project: &ProjectV2) -> Result<()> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, subsystem) in project.subsystems.iter().enumerate() {
+        if seen.contains(&subsystem.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "project.subsystems[{i}].id: duplicate subsystem id {}",
+                subsystem.id
+            )));
+        }
+        seen.push(&subsystem.id);
+        if !project
+            .scenarios
+            .iter()
+            .any(|s| s.id == subsystem.scenario_id)
+        {
+            return Err(CoreError::Validation(format!(
+                "project.subsystems[{i}].scenario_id: subsystem {} references unknown scenario {}",
+                subsystem.id, subsystem.scenario_id
+            )));
+        }
+        for required in &subsystem.requires {
+            match project.variables.iter().find(|v| &v.id == required) {
+                Some(def) if def.role == lootloop_core::VarRole::Input => {}
+                Some(def) => {
+                    return Err(CoreError::Validation(format!(
+                        "project.subsystems[{i}].requires: subsystem {} requires {required} but it has role {:?} (input required)",
+                        subsystem.id, def.role
+                    )));
+                }
+                None => {
+                    return Err(CoreError::Validation(format!(
+                        "project.subsystems[{i}].requires: subsystem {} requires unknown variable {required}",
+                        subsystem.id
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     lootloop_core::validate_sources(&project.sources)?;
     curves_map(&project.curves)?;
@@ -981,6 +1031,7 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
     validate_entities(project)?;
+    validate_subsystems(project)?;
     lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
     for (i, scenario) in project.scenarios.iter().enumerate() {
         if !project.sources.iter().any(|s| s.id == scenario.source_id) {
@@ -1693,6 +1744,24 @@ mod tests {
         );
         assert_eq!(
             levels["BALANCE_CERTIFIED"]["passed"],
+            serde_json::json!(false)
+        );
+
+        let mut contracted = project.clone();
+        contracted.subsystems.push(lootloop_core::SubsystemDef {
+            id: "grind-sub".to_string(),
+            scenario_id: "grind".to_string(),
+            requires: vec!["level".to_string()],
+        });
+        let classified = classify_project(&contracted).unwrap();
+        assert_eq!(
+            classified["levels"]["CONTRACTS_VALID"]["passed"],
+            serde_json::json!(true)
+        );
+        contracted.subsystems[0].requires = vec!["xp".to_string()];
+        let classified = classify_project(&contracted).unwrap();
+        assert_eq!(
+            classified["levels"]["CONTRACTS_VALID"]["passed"],
             serde_json::json!(false)
         );
 

@@ -98,6 +98,14 @@ pub struct EntityInstanceDef {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SubsystemDef {
+    pub id: String,
+    pub scenario_id: String,
+    #[serde(default)]
+    pub requires: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectV2 {
     pub id: String,
     pub name: String,
@@ -121,6 +129,8 @@ pub struct ProjectV2 {
     pub entity_defs: Vec<EntityDef>,
     #[serde(default)]
     pub entity_instances: Vec<EntityInstanceDef>,
+    #[serde(default)]
+    pub subsystems: Vec<SubsystemDef>,
 }
 
 pub const SCHEMA_VERSION_V2: u32 = 2;

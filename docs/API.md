@@ -194,6 +194,14 @@ and is then usable in any formula. Instances are static per run in
 this version (no per-instance mutation effects yet); validation
 checks defs, instances, property kinds, and aggregate references.
 
+## subsystems (contracts)
+
+`project.subsystems[]` declares a scenario as a reusable subsystem
+with an input contract: `{id, scenario_id, requires: [variable
+ids]}`. Validation requires every named variable to exist with
+role `input`. `lootloop-cli classify` reports
+`CONTRACTS_VALID` separately from `CONFIG_VALID`.
+
 ## profile
 
 `{id, name, inputs}` — starting input values referenced by

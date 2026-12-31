@@ -50,7 +50,7 @@ pub use mechanic::{Mechanic, MechanicCapabilities, MechanicRegistry};
 pub use model_v2::{
     CategoryV2, CurveDef, CurvePoint, EntityDef, EntityInstanceDef, EntityPropertyDef,
     ItemPropertyValue, ItemV2, PresetAssertion, ProfileDef, ProjectV2, SCHEMA_VERSION_V2,
-    curves_map, entity_instances_map, evaluate_item_property,
+    SubsystemDef, curves_map, entity_instances_map, evaluate_item_property,
 };
 pub use ranges::{
     roll_chance, roll_decimal_range, roll_exponential, roll_integer_range, roll_normal,

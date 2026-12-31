@@ -24,7 +24,19 @@
         "scenarios": { "type": "array", "items": { "$ref": "#/$defs/scenario" } },
         "assertions": { "type": "array", "items": { "$ref": "#/$defs/presetAssertion" } },
         "entity_defs": { "type": "array", "items": { "$ref": "#/$defs/entityDef" } },
-        "entity_instances": { "type": "array", "items": { "$ref": "#/$defs/entityInstance" } }
+        "entity_instances": { "type": "array", "items": { "$ref": "#/$defs/entityInstance" } },
+        "subsystems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "scenario_id"],
+            "properties": {
+              "id": { "type": "string" },
+              "scenario_id": { "type": "string" },
+              "requires": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
       }
     },
     "presetAssertion": {
