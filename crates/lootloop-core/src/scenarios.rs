@@ -2383,6 +2383,7 @@ mod tests {
             property: "spending".to_string(),
             op: crate::variables::AggregateOp::Sum,
             filter_property: None,
+            filter_value: None,
         });
         let mut count = VariableDef::derived("customer_count", VarKind::Number, "0");
         count.formula = None;
@@ -2391,14 +2392,20 @@ mod tests {
             property: String::new(),
             op: crate::variables::AggregateOp::Count,
             filter_property: None,
+            filter_value: None,
         });
         let defs = vec![total, count];
         let runtime = crate::variables::EntityRuntime::new(
             [(
                 "customer".to_string(),
                 vec![
-                    ("spending".to_string(), VarKind::Number, Value::Num(0.0)),
-                    ("active".to_string(), VarKind::Bool, Value::Bool(true)),
+                    (
+                        "spending".to_string(),
+                        VarKind::Number,
+                        Value::Num(0.0),
+                        None,
+                    ),
+                    ("active".to_string(), VarKind::Bool, Value::Bool(true), None),
                 ],
             )]
             .into_iter()

@@ -78,6 +78,8 @@ pub struct EntityPropertyDef {
     pub id: String,
     pub kind: crate::variables::VarKind,
     pub default: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_def: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,7 +147,14 @@ pub fn entity_runtime(
             def.id.clone(),
             def.properties
                 .iter()
-                .map(|prop| (prop.id.clone(), prop.kind, prop.default.clone()))
+                .map(|prop| {
+                    (
+                        prop.id.clone(),
+                        prop.kind,
+                        prop.default.clone(),
+                        prop.ref_def.clone(),
+                    )
+                })
                 .collect(),
         );
     }

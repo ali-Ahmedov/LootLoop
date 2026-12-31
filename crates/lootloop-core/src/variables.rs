@@ -21,6 +21,7 @@ pub enum VarKind {
     #[serde(rename = "boolean")]
     Bool,
     Choice,
+    Reference,
 }
 
 impl VarKind {
@@ -29,6 +30,7 @@ impl VarKind {
             VarKind::Number => "number",
             VarKind::Bool => "boolean",
             VarKind::Choice => "choice",
+            VarKind::Reference => "reference",
         }
     }
 
@@ -38,6 +40,7 @@ impl VarKind {
             (VarKind::Number, Value::Num(_))
                 | (VarKind::Bool, Value::Bool(_))
                 | (VarKind::Choice, Value::Choice(_))
+                | (VarKind::Reference, Value::Choice(_))
         )
     }
 }
@@ -68,6 +71,8 @@ pub struct AggregateSpec {
     pub op: AggregateOp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_property: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,7 +264,7 @@ pub fn is_valid_identifier(name: &str) -> bool {
     !RESERVED_NAMES.contains(&name)
 }
 
-pub type EntityPropertyRuntime = Vec<(String, VarKind, Value)>;
+pub type EntityPropertyRuntime = Vec<(String, VarKind, Value, Option<String>)>;
 pub type EntityInstanceValues = HashMap<String, Value>;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -310,10 +315,11 @@ impl EntityRuntime {
         }
         let mut filled: EntityInstanceValues = properties
             .iter()
-            .map(|(id, _, default)| (id.clone(), default.clone()))
+            .map(|(id, _, default, _)| (id.clone(), default.clone()))
             .collect();
         for (key, value) in values {
-            let Some((_, kind, _)) = properties.iter().find(|(id, _, _)| id == &key) else {
+            let Some((_, kind, _, ref_def)) = properties.iter().find(|(id, _, _, _)| id == &key)
+            else {
                 return Err(FormulaError::UnknownName(format!(
                     "{key} (unknown property on entity def {def_id})"
                 )));
@@ -324,6 +330,17 @@ impl EntityRuntime {
                     found: value.type_name().to_string(),
                 });
             }
+            if let (Some(target_def), Value::Choice(target_id)) = (ref_def, &value)
+                && !target_id.is_empty()
+                && !self
+                    .instances
+                    .get(target_def)
+                    .is_some_and(|list| list.iter().any(|(id, _)| id == target_id))
+            {
+                return Err(FormulaError::UnknownName(format!(
+                    "{target_id} (referenced by {instance_id}.{key}; no such instance in {target_def})"
+                )));
+            }
             filled.insert(key, value);
         }
         self.instances
@@ -331,6 +348,20 @@ impl EntityRuntime {
             .or_default()
             .push((instance_id.to_string(), filled));
         Ok(())
+    }
+
+    pub fn referrers(&self, instance_id: &str) -> Vec<(String, String, String)> {
+        let mut result = Vec::new();
+        for (def_id, list) in &self.instances {
+            for (id, values) in list {
+                for (property, value) in values {
+                    if value == &Value::Choice(instance_id.to_string()) {
+                        result.push((def_id.clone(), id.clone(), property.clone()));
+                    }
+                }
+            }
+        }
+        result
     }
 
     pub fn delete(&mut self, instance_id: &str) -> bool {
@@ -493,7 +524,10 @@ impl EvalContext {
             .map(|(_, values)| values)
             .filter(|instance| match &spec.filter_property {
                 None => true,
-                Some(prop) => instance.get(prop) == Some(&Value::Bool(true)),
+                Some(prop) => match &spec.filter_value {
+                    Some(expected) => instance.get(prop) == Some(&Value::Choice(expected.clone())),
+                    None => instance.get(prop) == Some(&Value::Bool(true)),
+                },
             })
             .collect();
         if spec.op == AggregateOp::Count {
@@ -1215,6 +1249,7 @@ mod tests {
             property: "spending".to_string(),
             op: AggregateOp::Sum,
             filter_property: None,
+            filter_value: None,
         });
         let mut active = VariableDef::derived("active_count", VarKind::Number, "0");
         active.formula = None;
@@ -1223,6 +1258,7 @@ mod tests {
             property: String::new(),
             op: AggregateOp::Count,
             filter_property: Some("active".to_string()),
+            filter_value: None,
         });
         let mut avg = VariableDef::derived("avg_spending", VarKind::Number, "0");
         avg.formula = None;
@@ -1231,6 +1267,7 @@ mod tests {
             property: "spending".to_string(),
             op: AggregateOp::Avg,
             filter_property: Some("active".to_string()),
+            filter_value: None,
         });
         let inst = |id: &str, spending: f64, active: bool| {
             (
@@ -1274,6 +1311,89 @@ mod tests {
         ok.formula = Some("gold + 5".to_string());
         let c = ctx(vec![gold, seconds, ok], &[]);
         assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn references_validate_and_filter_aggregates() {
+        let mut runtime = EntityRuntime::new(
+            [
+                (
+                    "line".to_string(),
+                    vec![(
+                        "label".to_string(),
+                        VarKind::Choice,
+                        Value::Choice("main".to_string()),
+                        None,
+                    )],
+                ),
+                (
+                    "machine".to_string(),
+                    vec![
+                        ("rate".to_string(), VarKind::Number, Value::Num(0.0), None),
+                        (
+                            "line_ref".to_string(),
+                            VarKind::Reference,
+                            Value::Choice(String::new()),
+                            Some("line".to_string()),
+                        ),
+                    ],
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            HashMap::new(),
+        );
+        runtime
+            .create(
+                "line-1",
+                "line",
+                HashMap::from([("label".to_string(), Value::Choice("main".to_string()))]),
+            )
+            .unwrap();
+        let bad = runtime.create(
+            "machine-x",
+            "machine",
+            HashMap::from([
+                ("rate".to_string(), Value::Num(5.0)),
+                ("line_ref".to_string(), Value::Choice("nope".to_string())),
+            ]),
+        );
+        assert!(bad.is_err());
+        runtime
+            .create(
+                "machine-1",
+                "machine",
+                HashMap::from([
+                    ("rate".to_string(), Value::Num(6.0)),
+                    ("line_ref".to_string(), Value::Choice("line-1".to_string())),
+                ]),
+            )
+            .unwrap();
+        runtime
+            .create(
+                "machine-2",
+                "machine",
+                HashMap::from([
+                    ("rate".to_string(), Value::Num(4.0)),
+                    ("line_ref".to_string(), Value::Choice(String::new())),
+                ]),
+            )
+            .unwrap();
+        let referrers = runtime.referrers("line-1");
+        assert_eq!(referrers.len(), 1);
+        assert_eq!(referrers[0].1, "machine-1");
+
+        let mut total = VariableDef::derived("line_rate", VarKind::Number, "0");
+        total.formula = None;
+        total.aggregate = Some(AggregateSpec {
+            entity: "machine".to_string(),
+            property: "rate".to_string(),
+            op: AggregateOp::Sum,
+            filter_property: Some("line_ref".to_string()),
+            filter_value: Some("line-1".to_string()),
+        });
+        let c = ctx(vec![total], &[]).with_entities(runtime);
+        assert_eq!(c.resolve("line_rate").unwrap(), Value::Num(6.0));
     }
 
     #[test]

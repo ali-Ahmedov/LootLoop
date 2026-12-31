@@ -999,6 +999,14 @@ fn validate_entities(project: &ProjectV2) -> Result<()> {
                     prop.id, def.id
                 )));
             }
+            if let Some(ref_def) = &prop.ref_def
+                && !project.entity_defs.iter().any(|d| &d.id == ref_def)
+            {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_defs[{i}].properties: property {} references unknown entity def {ref_def} on {}",
+                    prop.id, def.id
+                )));
+            }
         }
     }
     let mut instance_ids: Vec<&str> = Vec::new();
@@ -1026,6 +1034,19 @@ fn validate_entities(project: &ProjectV2) -> Result<()> {
             if !prop.kind.matches(value) {
                 return Err(CoreError::Validation(format!(
                     "project.entity_instances[{i}].values: instance {} property {key} does not match its kind",
+                    instance.id
+                )));
+            }
+            if let (Some(ref_def), lootloop_core::FormulaValue::Choice(target_id)) =
+                (&prop.ref_def, value)
+                && !target_id.is_empty()
+                && !project
+                    .entity_instances
+                    .iter()
+                    .any(|other| other.def_id == *ref_def && &other.id == target_id)
+            {
+                return Err(CoreError::Validation(format!(
+                    "project.entity_instances[{i}].values: instance {} property {key} references unknown instance {target_id} in {ref_def}",
                     instance.id
                 )));
             }
@@ -1060,10 +1081,18 @@ fn validate_entities(project: &ProjectV2) -> Result<()> {
                         variable.id, spec.entity
                     )));
                 };
-                if prop.kind != lootloop_core::VarKind::Bool {
+                let kind_ok = if spec.filter_value.is_some() {
+                    matches!(
+                        prop.kind,
+                        lootloop_core::VarKind::Reference | lootloop_core::VarKind::Choice
+                    )
+                } else {
+                    prop.kind == lootloop_core::VarKind::Bool
+                };
+                if !kind_ok {
                     return Err(CoreError::Validation(format!(
-                        "project.variables[{i}].aggregate.filter_property: variable {} filter property {filter} is not boolean",
-                        variable.id
+                        "project.variables[{i}].aggregate.filter_property: variable {} filter property {filter} has incompatible kind {:?}",
+                        variable.id, prop.kind
                     )));
                 }
             }

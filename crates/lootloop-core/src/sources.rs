@@ -1943,9 +1943,21 @@ pub(crate) fn apply_effect(
             let expected_kind = runtime.defs.get(&def_id).and_then(|properties| {
                 properties
                     .iter()
-                    .find(|(id, _, _)| id == property)
-                    .map(|(_, kind, _)| *kind)
+                    .find(|(id, _, _, _)| id == property)
+                    .map(|(_, kind, _, _)| *kind)
             });
+            if expected_kind == Some(crate::variables::VarKind::Reference)
+                && let Value::Choice(target_id) = &new_value
+                && !target_id.is_empty()
+                && !runtime.contains(target_id)
+            {
+                return Err(validation(
+                    source_id,
+                    format!(
+                        "entity {entity} property {property} references unknown instance {target_id}"
+                    ),
+                ));
+            }
             let Some((_, values)) = runtime.find_mut(entity) else {
                 return Err(validation(
                     source_id,
@@ -2034,14 +2046,24 @@ pub(crate) fn apply_effect(
                 .map_err(|e| validation(source_id, e.to_string()))
         }
         Effect::DeleteEntity { entity } => {
-            if run.entities.borrow_mut().delete(entity) {
-                Ok(())
-            } else {
-                Err(validation(
+            let mut runtime = run.entities.borrow_mut();
+            if !runtime.contains(entity) {
+                return Err(validation(
                     source_id,
                     format!("unknown entity instance {entity}"),
-                ))
+                ));
             }
+            let referrers = runtime.referrers(entity);
+            if let Some((def_id, referrer_id, property)) = referrers.first() {
+                return Err(validation(
+                    source_id,
+                    format!(
+                        "cannot delete {entity}: still referenced by {referrer_id}.{property} (def {def_id})"
+                    ),
+                ));
+            }
+            runtime.delete(entity);
+            Ok(())
         }
         Effect::Transfer { from, to, amount } => {
             let qty = eval_num(ctx, state, roll, source_id, amount)?;
@@ -2286,7 +2308,12 @@ mod tests {
         let runtime = crate::variables::EntityRuntime::new(
             [(
                 "customer".to_string(),
-                vec![("spending".to_string(), VarKind::Number, Value::Num(0.0))],
+                vec![(
+                    "spending".to_string(),
+                    VarKind::Number,
+                    Value::Num(0.0),
+                    None,
+                )],
             )]
             .into_iter()
             .collect(),

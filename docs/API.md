@@ -205,9 +205,14 @@ properties (`{id, kind, default}`); `project.entity_instances[]`
 holds instances (`{id, def_id, values}` — omitted properties take
 def defaults). A derived variable may replace `formula` with
 `aggregate: {entity, property, op: sum|avg|min|max|count,
-filter_property?}`: the aggregate computes over instances of that
-def (optionally only those whose boolean filter property is true)
-and is then usable in any formula. Instances are mutable during a run via effects (all transactional
+filter_property?, filter_value?}`: the aggregate computes over
+instances of that def (optionally only those whose boolean filter
+property is true, or whose reference/choice filter property equals
+`filter_value`) and is then usable in any formula. A property with
+`kind: "reference"` and `ref_def: "<entity def id>"` holds an
+instance id (empty string = no reference); create/set validate the
+target exists, and deleting a still-referenced instance is an
+error naming a referrer. Instances are mutable during a run via effects (all transactional
 with outcomes): `set_entity_property` / `add_entity_property`
 {entity (instance id), property, value}, `create_entity`
 {entity (new id), def_id, values} (deterministic; duplicate id or
