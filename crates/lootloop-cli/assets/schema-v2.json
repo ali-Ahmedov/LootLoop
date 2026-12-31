@@ -311,6 +311,12 @@
         },
         {
           "properties": {
+            "type": { "const": "transfer" }
+          },
+          "required": ["from", "to", "amount"]
+        },
+        {
+          "properties": {
             "type": { "const": "trigger_source" }
           },
           "required": ["source"]
@@ -331,6 +337,7 @@
             "add_entity_property",
             "create_entity",
             "delete_entity",
+            "transfer",
             "trigger_source"
           ]
         },
@@ -384,6 +391,17 @@
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
         "time_step": { "$ref": "#/$defs/formulaOrValue" },
         "track_events": { "type": "boolean" },
+        "invariants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "condition"],
+            "properties": {
+              "id": { "type": "string" },
+              "condition": { "type": "string" }
+            }
+          }
+        },
         "events": {
           "type": "array",
           "items": {

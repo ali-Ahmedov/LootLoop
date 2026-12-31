@@ -697,6 +697,11 @@ impl EvalContext {
                                 }
                             }
                         }
+                        Effect::Transfer { amount, .. } => {
+                            if let FormulaOrValue::Formula(text) = amount {
+                                texts.push(text.clone());
+                            }
+                        }
                         Effect::DeleteEntity { .. } => {}
                         Effect::TriggerSource { .. } => {}
                     }

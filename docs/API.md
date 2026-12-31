@@ -146,6 +146,9 @@ Exactly one of:
   liquidates the full inventory of each listed item at its
   per-unit price (formula-or-value) into the target state
   variable and empties those items; unlisted items stay held.
+- `{type: "transfer", from, to, amount}` — atomic move between two
+  state variables; amount must be finite, ≥ 0, and ≤ source balance
+  (both endpoints must be state variables).
 - `{type: "trigger_source", source}` — nested roll, depth ≤ 8;
   static trigger cycles are rejected at validation.
 
@@ -177,6 +180,9 @@ Stop conditions end a run early: `{kind: "attempts", count}`,
 resolve on read), `{kind: "item_obtained", item, quantity}`.
 `track_variable` records that variable's numeric value after every
 attempt (the sample series behind report statistics and charts).
+`invariants: [{id, condition}]` are boolean formulas evaluated
+after every attempt (after state updates, before stop conditions);
+a false invariant aborts the run naming the invariant.
 `track_events: true` additionally records a per-attempt trace
 (attempt, source, success/skipped, grants; capped at 100,000
 entries) in `run`/`report` output under `trace`.

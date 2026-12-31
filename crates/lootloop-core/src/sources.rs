@@ -104,6 +104,11 @@ pub enum Effect {
     DeleteEntity {
         entity: String,
     },
+    Transfer {
+        from: String,
+        to: String,
+        amount: FormulaOrValue,
+    },
     TriggerSource {
         source: String,
     },
@@ -516,6 +521,7 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 | Effect::AddEntityProperty { value, .. } => vec![value],
                 Effect::CreateEntity { values, .. } => values.values().collect(),
                 Effect::DeleteEntity { .. } => Vec::new(),
+                Effect::Transfer { amount, .. } => vec![amount],
                 Effect::TriggerSource { .. } => Vec::new(),
             };
             for field in fields {
@@ -1911,6 +1917,47 @@ pub(crate) fn apply_effect(
                     format!("unknown entity instance {entity}"),
                 ))
             }
+        }
+        Effect::Transfer { from, to, amount } => {
+            let qty = eval_num(ctx, state, roll, source_id, amount)?;
+            if !qty.is_finite() || qty < 0.0 {
+                return Err(validation(
+                    source_id,
+                    format!("transfer amount {qty} must be finite and >= 0"),
+                ));
+            }
+            if from == to {
+                return Ok(());
+            }
+            let from_value = state.get(from).and_then(|v| v.as_num()).ok_or_else(|| {
+                validation(
+                    source_id,
+                    format!("state variable {from} has no numeric value"),
+                )
+            })?;
+            let to_value = state.get(to).and_then(|v| v.as_num()).ok_or_else(|| {
+                validation(
+                    source_id,
+                    format!("state variable {to} has no numeric value"),
+                )
+            })?;
+            if qty > from_value {
+                return Err(validation(
+                    source_id,
+                    format!("insufficient {from}: have {from_value}, need {qty}"),
+                ));
+            }
+            let next_from = from_value - qty;
+            let next_to = to_value + qty;
+            if !next_from.is_finite() || !next_to.is_finite() {
+                return Err(validation(
+                    source_id,
+                    "transfer result is not finite".to_string(),
+                ));
+            }
+            state.insert(from.clone(), Value::Num(next_from));
+            state.insert(to.clone(), Value::Num(next_to));
+            Ok(())
         }
         Effect::TriggerSource { source: target } => {
             let nested = attempt_inner(
