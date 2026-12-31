@@ -81,9 +81,19 @@ pub enum Effect {
         variable: String,
         value: FormulaOrValue,
     },
+    SellAllItems {
+        variable: String,
+        prices: Vec<SellPrice>,
+    },
     TriggerSource {
         source: String,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SellPrice {
+    pub item: String,
+    pub value: FormulaOrValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -478,6 +488,9 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                     GrantQuantity::Amount(field) => vec![field, value],
                     GrantQuantity::Range { min, max } => vec![min, max, value],
                 },
+                Effect::SellAllItems { prices, .. } => {
+                    prices.iter().map(|price| &price.value).collect()
+                }
                 Effect::TriggerSource { .. } => Vec::new(),
             };
             for field in fields {
@@ -1659,6 +1672,47 @@ pub(crate) fn apply_effect(
                     source_id,
                     format!("state variable {variable} result is not finite"),
                 ));
+            }
+            state.insert(variable.clone(), Value::Num(next));
+            Ok(())
+        }
+        Effect::SellAllItems { variable, prices } => {
+            let mut total = 0.0f64;
+            for price in prices {
+                let unit = eval_num(ctx, state, roll, source_id, &price.value)?;
+                if !unit.is_finite() {
+                    return Err(validation(
+                        source_id,
+                        format!("sell price for {} is not finite", price.item),
+                    ));
+                }
+                let qty = run.inventory.get(&price.item).copied().unwrap_or(0.0);
+                total += qty * unit;
+                if !total.is_finite() {
+                    return Err(validation(
+                        source_id,
+                        "sell-all total is not finite".to_string(),
+                    ));
+                }
+            }
+            let current = state
+                .get(variable)
+                .and_then(|v| v.as_num())
+                .ok_or_else(|| {
+                    validation(
+                        source_id,
+                        format!("state variable {variable} has no numeric value"),
+                    )
+                })?;
+            let next = current + total;
+            if !next.is_finite() {
+                return Err(validation(
+                    source_id,
+                    format!("state variable {variable} result is not finite"),
+                ));
+            }
+            for price in prices {
+                run.inventory.remove(&price.item);
             }
             state.insert(variable.clone(), Value::Num(next));
             Ok(())

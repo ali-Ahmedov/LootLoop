@@ -64,7 +64,7 @@ pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,
 };
 pub use sources::{
-    AttemptOutcome, Effect, GrantQuantity, KeepDef, OutcomeDef, SourceDef, SourceKind,
+    AttemptOutcome, Effect, GrantQuantity, KeepDef, OutcomeDef, SellPrice, SourceDef, SourceKind,
     attempt_source, exact_expected_attempts_chance, exact_expected_roll_value,
     exact_source_success_probability, exact_table_expected_quantity, exact_table_item_probability,
     validate_sources,

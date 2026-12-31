@@ -463,6 +463,13 @@ impl EvalContext {
                                 texts.push(text.clone());
                             }
                         }
+                        Effect::SellAllItems { prices, .. } => {
+                            for price in prices {
+                                if let FormulaOrValue::Formula(text) = &price.value {
+                                    texts.push(text.clone());
+                                }
+                            }
+                        }
                         Effect::TriggerSource { .. } => {}
                     }
                 }

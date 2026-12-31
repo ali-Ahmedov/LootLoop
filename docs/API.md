@@ -135,6 +135,10 @@ Exactly one of:
   decrements `inventory` by quantity (error if insufficient) and
   adds `quantity × value` to the target state variable; `value` is
   the per-unit price (formula-or-value).
+- `{type: "sell_all_items", variable, prices: [{item, value}]}` —
+  liquidates the full inventory of each listed item at its
+  per-unit price (formula-or-value) into the target state
+  variable and empties those items; unlisted items stay held.
 - `{type: "trigger_source", source}` — nested roll, depth ≤ 8;
   static trigger cycles are rejected at validation.
 

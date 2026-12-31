@@ -74,7 +74,8 @@ pub fn validate_effect_targets(
             | crate::sources::Effect::Subtract { variable, .. }
             | crate::sources::Effect::Multiply { variable, .. }
             | crate::sources::Effect::Set { variable, .. }
-            | crate::sources::Effect::SellItem { variable, .. } => variable,
+            | crate::sources::Effect::SellItem { variable, .. }
+            | crate::sources::Effect::SellAllItems { variable, .. } => variable,
             _ => return Ok(()),
         };
         match defs.iter().find(|d| &d.id == variable) {
@@ -1645,6 +1646,95 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn sell_all_liquidates_inventory_into_variable() {
+        let defs = vec![VariableDef::state("gold", VarKind::Number, Value::Num(0.0))];
+        let mut source = chance_source(1.0);
+        source.id = "vendor".to_string();
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "sell-all".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::SellAllItems {
+                variable: "gold".to_string(),
+                prices: vec![
+                    crate::sources::SellPrice {
+                        item: "gem".to_string(),
+                        value: FormulaOrValue::literal(15.0),
+                    },
+                    crate::sources::SellPrice {
+                        item: "fang".to_string(),
+                        value: FormulaOrValue::literal(4.0),
+                    },
+                ],
+            }],
+        }];
+        let scenario = ScenarioDef {
+            id: "vendor-run".to_string(),
+            name: String::new(),
+            source_id: "vendor".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(1.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+        };
+        let mut hunt = chance_source(1.0);
+        hunt.id = "hunt".to_string();
+        hunt.outcomes = vec![crate::sources::OutcomeDef {
+            id: "find".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![
+                Effect::GrantItem {
+                    item: "gem".to_string(),
+                    quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(2.0)),
+                },
+                Effect::GrantItem {
+                    item: "fang".to_string(),
+                    quantity: crate::sources::GrantQuantity::amount(FormulaOrValue::literal(3.0)),
+                },
+            ],
+        }];
+        let stepped = ScenarioDef {
+            steps: vec![
+                ActivityStep {
+                    source_id: "hunt".to_string(),
+                    attempts: 1,
+                },
+                ActivityStep {
+                    source_id: "vendor".to_string(),
+                    attempts: 1,
+                },
+            ],
+            ..scenario.clone()
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[hunt, source],
+            &stepped,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.final_state["gold"].as_num().unwrap(), 42.0);
+        assert!(result.inventory.is_empty());
+        assert_eq!(result.grants_total["gem"], 2.0);
     }
 
     #[test]

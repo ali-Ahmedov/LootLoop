@@ -227,6 +227,12 @@
         },
         {
           "properties": {
+            "type": { "const": "sell_all_items" }
+          },
+          "required": ["variable", "prices"]
+        },
+        {
+          "properties": {
             "type": { "const": "trigger_source" }
           },
           "required": ["source"]
@@ -242,6 +248,7 @@
             "grant_item",
             "consume_item",
             "sell_item",
+            "sell_all_items",
             "trigger_source"
           ]
         },
