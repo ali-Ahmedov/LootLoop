@@ -155,6 +155,15 @@ state carries across steps, the template's stop conditions do not
 apply per step, and the run result aggregates attempts/grants/samples
 across steps. Exact queries report activity sequences as unsupported.
 
+Optional `events: [{id, at, source_id, every?, max_fires?}]` plus
+`time_step` (default 1 per attempt) form a discrete-event clock:
+time starts at 0 and advances by `time_step` after each attempt;
+before an attempt, all events with `at <= now` fire in time order
+(FIFO on ties) by attempting their source (grants/effects apply to
+the run). `every` reschedules from the _scheduled_ time (no drift)
+up to `max_fires` total fires. Events beyond the run's duration
+never fire; events are not applied per activity step.
+
 Effective duration is the minimum of all present duration fields
 (`hours × attempts_per_hour` must be a non-negative integer).
 Stop conditions end a run early: `{kind: "attempts", count}`,

@@ -47,6 +47,21 @@ pub struct ScenarioDef {
     pub track_variable: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ActivityStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_step: Option<FormulaOrValue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<ScheduledEventDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScheduledEventDef {
+    pub id: String,
+    pub at: FormulaOrValue,
+    pub source_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<FormulaOrValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fires: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,6 +472,55 @@ fn run_scenario_inner(
     let mut attempts_done: u64 = 0;
     let stopped_by: Option<String>;
 
+    let time_step_value = match &scenario.time_step {
+        Some(field) => {
+            let value = resolve_num(field, "time_step")?;
+            if !value.is_finite() || value < 0.0 {
+                return Err(validation(
+                    &scenario.id,
+                    format!("time_step value {value} must be finite and >= 0"),
+                ));
+            }
+            value
+        }
+        None => 1.0,
+    };
+    let mut scheduler = crate::scheduler::Scheduler::new();
+    let mut event_defs: HashMap<String, (Option<f64>, Option<u64>)> = HashMap::new();
+    let mut seen_event_ids: Vec<&str> = Vec::new();
+    for event in &scenario.events {
+        if seen_event_ids.contains(&event.id.as_str()) {
+            return Err(validation(
+                &scenario.id,
+                format!("duplicate event id {}", event.id),
+            ));
+        }
+        seen_event_ids.push(&event.id);
+        let at = resolve_num(&event.at, "event at")?;
+        let every = match &event.every {
+            Some(field) => {
+                let value = resolve_num(field, "event every")?;
+                if !value.is_finite() || value <= 0.0 {
+                    return Err(validation(
+                        &scenario.id,
+                        format!(
+                            "event {} every value {value} must be finite and > 0",
+                            event.id
+                        ),
+                    ));
+                }
+                Some(value)
+            }
+            None => None,
+        };
+        scheduler
+            .schedule(at, &event.id, &event.source_id)
+            .map_err(|e| validation(&scenario.id, e.to_string()))?;
+        event_defs.insert(event.id.clone(), (every, event.max_fires));
+    }
+    let mut event_fires: HashMap<String, u64> = HashMap::new();
+    let mut current_time = 0.0f64;
+
     loop {
         if let Some(flag) = cancel
             && flag.load(std::sync::atomic::Ordering::Relaxed)
@@ -478,6 +542,31 @@ fn run_scenario_inner(
                 &scenario.id,
                 "run exceeded 10,000,000 attempts without meeting a stop condition".to_string(),
             ));
+        }
+
+        while let Some(event) = scheduler.pop_due(current_time) {
+            let outcome = attempt_source(
+                sources,
+                &event.source_id,
+                &ctx,
+                &mut state,
+                rng,
+                &mut inventory,
+            )
+            .map_err(|e| validation(&scenario.id, e.to_string()))?;
+            for (item, qty) in &outcome.grants {
+                *grants_total.entry(item.clone()).or_insert(0.0) += qty;
+            }
+            let fires = event_fires.entry(event.id.clone()).or_insert(0);
+            *fires += 1;
+            if let Some((every, max_fires)) = event_defs.get(&event.id).cloned()
+                && let Some(step) = every
+                && max_fires.is_none_or(|max| *fires < max)
+            {
+                scheduler
+                    .schedule(event.time + step, &event.id, &event.source_id)
+                    .map_err(|e| validation(&scenario.id, e.to_string()))?;
+            }
         }
 
         for def in defs {
@@ -514,6 +603,7 @@ fn run_scenario_inner(
         )
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
         attempts_done += 1;
+        current_time += time_step_value;
         for (item, qty) in &outcome.grants {
             *grants_total.entry(item.clone()).or_insert(0.0) += qty;
         }
@@ -801,6 +891,7 @@ fn run_activity_sequence_inner(
     for step in steps {
         let mut step_scenario = template.clone();
         step_scenario.steps = Vec::new();
+        step_scenario.events = Vec::new();
         step_scenario.source_id = step.source_id.clone();
         step_scenario.attempts = Some(FormulaOrValue::literal(step.attempts as f64));
         step_scenario.stop_conditions = Vec::new();
@@ -1032,6 +1123,8 @@ mod tests {
                 quantity: FormulaOrValue::literal(1.0),
             }],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         for seed in [1u64, 2, 3, 99] {
             let mut rng = SeededRng::new(seed);
@@ -1086,6 +1179,8 @@ mod tests {
                 value: FormulaOrValue::literal(100.0),
             }],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1119,6 +1214,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1148,6 +1245,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         assert!(
@@ -1192,6 +1291,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1241,6 +1342,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let values = vec![Value::Num(0.0), Value::Num(1.0)];
         let rows = run_sweep(
@@ -1282,6 +1385,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         for variable in ["xp", "double_p", "missing"] {
             let spec = SweepSpec {
@@ -1319,6 +1424,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let first = run_repeated(
             &[chance_source(0.5)],
@@ -1376,6 +1483,8 @@ mod tests {
             attempts_per_hour: Some(FormulaOrValue::literal(10.0)),
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1414,6 +1523,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1458,6 +1569,8 @@ mod tests {
                 value: FormulaOrValue::literal(100.0),
             }],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1490,6 +1603,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let preset = AtomicBool::new(true);
         let mut rng = SeededRng::new(1);
@@ -1597,6 +1712,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1625,6 +1742,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1691,6 +1810,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let steps = vec![
             ActivityStep {
@@ -1793,6 +1914,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1883,6 +2006,8 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut hunt = chance_source(1.0);
         hunt.id = "hunt".to_string();
@@ -1934,6 +2059,63 @@ mod tests {
     }
 
     #[test]
+    fn scheduled_events_fire_on_the_clock() {
+        let mut bonus = chance_source(1.0);
+        bonus.id = "bonus".to_string();
+        bonus.outcomes = vec![crate::sources::OutcomeDef {
+            id: "pay".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "bonus_total".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let defs = vec![VariableDef::state(
+            "bonus_total",
+            VarKind::Number,
+            Value::Num(0.0),
+        )];
+        let scenario = ScenarioDef {
+            id: "clocked".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(5.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: Some(FormulaOrValue::literal(2.0)),
+            events: vec![ScheduledEventDef {
+                id: "bonus-tick".to_string(),
+                at: FormulaOrValue::literal(3.0),
+                source_id: "bonus".to_string(),
+                every: Some(FormulaOrValue::literal(4.0)),
+                max_fires: None,
+            }],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.0), bonus],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.attempts_done, 5);
+        assert_eq!(result.final_state["bonus_total"].as_num().unwrap(), 20.0);
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
@@ -1947,6 +2129,8 @@ mod tests {
             attempts_per_hour: Some(FormulaOrValue::literal(100.0)),
             stop_conditions: vec![],
             steps: vec![],
+            time_step: None,
+            events: vec![],
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(

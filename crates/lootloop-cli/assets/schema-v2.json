@@ -334,6 +334,21 @@
         "attempts_per_hour": { "$ref": "#/$defs/formulaOrValue" },
         "track_variable": { "type": "string" },
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
+        "time_step": { "$ref": "#/$defs/formulaOrValue" },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "at", "source_id"],
+            "properties": {
+              "id": { "type": "string" },
+              "at": { "$ref": "#/$defs/formulaOrValue" },
+              "source_id": { "type": "string" },
+              "every": { "$ref": "#/$defs/formulaOrValue" },
+              "max_fires": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
         "steps": {
           "type": "array",
           "items": {

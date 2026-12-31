@@ -11,6 +11,7 @@ pub mod model_v2;
 pub mod ranges;
 pub mod rng;
 pub mod scenarios;
+pub mod scheduler;
 pub mod selection;
 pub mod simulation;
 pub mod sources;
@@ -56,13 +57,14 @@ pub use ranges::{
 };
 pub use rng::SeededRng;
 pub use scenarios::{
-    ActivityStep, RepeatedRuns, RunResult, ScenarioDef, StopCondition, SweepRow, SweepSpec,
-    merged_inputs, run_activity_sequence, run_repeated, run_repeated_cancellable,
+    ActivityStep, RepeatedRuns, RunResult, ScenarioDef, ScheduledEventDef, StopCondition, SweepRow,
+    SweepSpec, merged_inputs, run_activity_sequence, run_repeated, run_repeated_cancellable,
     run_repeated_cancellable_with_entities, run_repeated_with_entities, run_scenario,
     run_scenario_cancellable, run_scenario_cancellable_partial,
     run_scenario_cancellable_partial_with_entities, run_scenario_cancellable_with_entities,
     run_scenario_with_entities, run_sweep, run_sweep_with_entities, validate_effect_targets,
 };
+pub use scheduler::{ScheduledEvent, Scheduler};
 pub use selection::{Grant, RandomSource, attempt, capabilities_for};
 pub use simulation::{
     ItemStats, OutcomeStats, SimulationRequest, SimulationResult, simulate, simulate_project,

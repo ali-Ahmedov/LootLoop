@@ -881,6 +881,22 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
                 )));
             }
         }
+        let mut seen_events: Vec<&str> = Vec::new();
+        for (j, event) in scenario.events.iter().enumerate() {
+            if seen_events.contains(&event.id.as_str()) {
+                return Err(CoreError::Validation(format!(
+                    "project.scenarios[{i}].events[{j}].id: scenario {} duplicate event id {}",
+                    scenario.id, event.id
+                )));
+            }
+            seen_events.push(&event.id);
+            if !project.sources.iter().any(|s| s.id == event.source_id) {
+                return Err(CoreError::Validation(format!(
+                    "project.scenarios[{i}].events[{j}].source_id: scenario {} event {} references unknown source {}",
+                    scenario.id, event.id, event.source_id
+                )));
+            }
+        }
     }
     let mut seen_assertions: Vec<&str> = Vec::new();
     for (i, assertion) in project.assertions.iter().enumerate() {
