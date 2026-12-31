@@ -302,6 +302,7 @@ fn scenario_report_multi_inner(
                 "stopped_by": result.stopped_by,
                 "grants_total": result.grants_total,
                 "inventory": result.inventory,
+                "final_state": result.final_state.iter().map(|(k, v)| (k.clone(), serde_json::to_value(v).unwrap_or(serde_json::Value::Null))).collect::<serde_json::Map<String, serde_json::Value>>(),
             })
         })
         .collect();

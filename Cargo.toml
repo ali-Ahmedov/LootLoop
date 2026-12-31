@@ -5,6 +5,7 @@ members = [
     "crates/lootloop-core",
     "crates/lootloop-api",
     "crates/lootloop-cli",
+    "crates/lootloop-mcp",
 ]
 
 [profile.release]
