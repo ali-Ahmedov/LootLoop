@@ -108,7 +108,10 @@ probability?, quantity?, effects[]}`
   required) per v1 rules; `quantity` is a formula-or-value fixed
   amount or `{min, max}` formula range.
 - Other kinds: outcomes fire when `condition` matches (default
-  true); all matching outcomes apply.
+  true); all matching outcomes apply. Effects within one outcome
+  are transactional: if any effect fails, that outcome's state,
+  inventory, and grant changes are rolled back and the run aborts
+  with the error.
 
 Read-only roll names in conditions/effect formulas, per kind
 (availability is validated): `roll_value` (dice/range), `success`

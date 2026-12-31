@@ -1494,8 +1494,17 @@ fn attempt_inner(
         if is_table && !selected_ids.iter().any(|id| id == &outcome.id) {
             continue;
         }
+        let state_snapshot = state.clone();
+        let inventory_snapshot = run.inventory.clone();
+        let grants_len = grants.len();
         for effect in &outcome.effects {
-            apply_effect(effect, entry_id, &mut run, state, &roll, &mut grants)?;
+            if let Err(error) = apply_effect(effect, entry_id, &mut run, state, &roll, &mut grants)
+            {
+                *state = state_snapshot;
+                *run.inventory = inventory_snapshot;
+                grants.truncate(grants_len);
+                return Err(error);
+            }
         }
     }
 
@@ -1785,6 +1794,53 @@ mod tests {
         }
         let mean = state["xp"].as_num().unwrap() / trials as f64;
         assert!((3.6..=3.9).contains(&mean), "mean xp per attempt {mean}");
+    }
+
+    #[test]
+    fn failing_outcome_rolls_back_its_effects() {
+        let mut source = xp_sources()[0].clone();
+        source.probability = Some(FormulaOrValue::literal(1.0));
+        source.outcomes = vec![OutcomeDef {
+            id: "boom".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![
+                Effect::Add {
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::literal(5.0),
+                },
+                Effect::SellItem {
+                    item: "gem".to_string(),
+                    quantity: GrantQuantity::amount(FormulaOrValue::literal(1.0)),
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::literal(10.0),
+                },
+            ],
+        }];
+        let sources = vec![source];
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(7.0),
+        )]);
+        let mut state = num_state(&[("xp", 7.0)]);
+        let mut rng = SeededRng::new(42);
+        let mut inventory = std::collections::BTreeMap::new();
+        let result = attempt_source(
+            &sources,
+            "slime",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut inventory,
+        );
+        assert!(result.is_err());
+        assert_eq!(state["xp"].as_num().unwrap(), 7.0);
+        assert!(inventory.is_empty());
     }
 
     #[test]
