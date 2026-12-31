@@ -1,7 +1,76 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnitDef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default = "default_unit_factor")]
+    pub factor: f64,
+}
+
+fn default_unit_factor() -> f64 {
+    1.0
+}
+
+pub type EntityLookup = Rc<dyn Fn(&str, &str) -> Option<Value>>;
+
+thread_local! {
+    static ENTITY_CTX: RefCell<Option<EntityLookup>> = const { RefCell::new(None) };
+    static UNIT_CTX: RefCell<Option<HashMap<String, UnitDef>>> = const { RefCell::new(None) };
+}
+
+pub fn with_entity_context<R>(
+    entities: Option<EntityLookup>,
+    units: Option<HashMap<String, UnitDef>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    let previous_entities =
+        ENTITY_CTX.with(|ctx| std::mem::replace(&mut *ctx.borrow_mut(), entities));
+    let previous_units = UNIT_CTX.with(|ctx| std::mem::replace(&mut *ctx.borrow_mut(), units));
+    let result = f();
+    ENTITY_CTX.with(|ctx| *ctx.borrow_mut() = previous_entities);
+    UNIT_CTX.with(|ctx| *ctx.borrow_mut() = previous_units);
+    result
+}
+
+fn conversion_factor(from: &str, to: &str, units: &HashMap<String, UnitDef>) -> FormulaResult<f64> {
+    fn resolve(unit: &str, units: &HashMap<String, UnitDef>) -> FormulaResult<(String, f64)> {
+        let mut current = unit.to_string();
+        let mut factor = 1.0f64;
+        let mut visited: Vec<String> = Vec::new();
+        loop {
+            if visited.contains(&current) {
+                return Err(FormulaError::CircularReference(current));
+            }
+            visited.push(current.clone());
+            match units.get(&current) {
+                Some(def) => {
+                    factor *= def.factor;
+                    match &def.base {
+                        Some(base) => current = base.clone(),
+                        None => return Ok((current, factor)),
+                    }
+                }
+                None => return Ok((current, factor)),
+            }
+        }
+    }
+    let (from_base, from_factor) = resolve(from, units)?;
+    let (to_base, to_factor) = resolve(to, units)?;
+    if from_base != to_base {
+        return Err(FormulaError::TypeMismatch {
+            expected: format!("convertible units (base {from_base})"),
+            found: to_base,
+        });
+    }
+    Ok(from_factor / to_factor)
+}
 
 pub const MAX_FORMULA_CHARS: usize = 500;
 pub const MAX_FORMULA_DEPTH: usize = 32;
@@ -628,6 +697,84 @@ fn eval_call(
         return finite(curve.evaluate(x)?);
     }
     match name {
+        "prop" => {
+            if args.len() != 2 {
+                return Err(FormulaError::TypeMismatch {
+                    expected: "prop with 2 arguments".to_string(),
+                    found: format!("{} arguments", args.len()),
+                });
+            }
+            let instance = eval(&args[0], vars, curves)?;
+            let property = eval(&args[1], vars, curves)?;
+            let instance_id = match &instance {
+                Value::Choice(s) => s.clone(),
+                other => return Err(type_mismatch("entity reference or string", other)),
+            };
+            let property_name = match &property {
+                Value::Choice(s) => s.clone(),
+                other => return Err(type_mismatch("property name string", other)),
+            };
+            let lookup = ENTITY_CTX.with(|ctx| ctx.borrow().clone());
+            let Some(lookup) = lookup else {
+                return Err(FormulaError::UnknownName(
+                    "prop (no entity context)".to_string(),
+                ));
+            };
+            lookup(&instance_id, &property_name).ok_or_else(|| {
+                FormulaError::UnknownName(format!(
+                    "{property_name} (no such property on entity {instance_id})"
+                ))
+            })
+        }
+        "exists" => {
+            if args.len() != 1 {
+                return Err(FormulaError::TypeMismatch {
+                    expected: "exists with 1 argument".to_string(),
+                    found: format!("{} arguments", args.len()),
+                });
+            }
+            let instance = eval(&args[0], vars, curves)?;
+            let instance_id = match &instance {
+                Value::Choice(s) => s.clone(),
+                other => return Err(type_mismatch("entity reference or string", other)),
+            };
+            let lookup = ENTITY_CTX.with(|ctx| ctx.borrow().clone());
+            let Some(lookup) = lookup else {
+                return Err(FormulaError::UnknownName(
+                    "exists (no entity context)".to_string(),
+                ));
+            };
+            Ok(Value::Bool(lookup(&instance_id, "").is_some()))
+        }
+        "convert" => {
+            if args.len() != 3 {
+                return Err(FormulaError::TypeMismatch {
+                    expected: "convert with 3 arguments".to_string(),
+                    found: format!("{} arguments", args.len()),
+                });
+            }
+            let value = eval(&args[0], vars, curves)?;
+            let from = eval(&args[1], vars, curves)?;
+            let to = eval(&args[2], vars, curves)?;
+            let number = value
+                .as_num()
+                .ok_or_else(|| type_mismatch("number", &value))?;
+            let from_unit = match &from {
+                Value::Choice(s) => s.clone(),
+                other => return Err(type_mismatch("unit string", other)),
+            };
+            let to_unit = match &to {
+                Value::Choice(s) => s.clone(),
+                other => return Err(type_mismatch("unit string", other)),
+            };
+            let units = UNIT_CTX.with(|ctx| ctx.borrow().clone());
+            let Some(units) = units else {
+                return Err(FormulaError::UnknownName(
+                    "convert (no unit definitions)".to_string(),
+                ));
+            };
+            finite(number * conversion_factor(&from_unit, &to_unit, &units)?)
+        }
         "if" => {
             if args.len() != 3 {
                 return Err(FormulaError::TypeMismatch {

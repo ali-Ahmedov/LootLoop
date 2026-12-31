@@ -237,6 +237,9 @@ pub const RESERVED_NAMES: &[&str] = &[
     "log",
     "exp",
     "log10",
+    "prop",
+    "exists",
+    "convert",
     "sin",
     "cos",
     "tan",
@@ -350,6 +353,18 @@ impl EntityRuntime {
         Ok(())
     }
 
+    pub fn find_prop(&self, instance_id: &str, property: &str) -> Option<Value> {
+        if property.is_empty() {
+            return self.contains(instance_id).then_some(Value::Num(1.0));
+        }
+        for list in self.instances.values() {
+            if let Some((_, values)) = list.iter().find(|(id, _)| id == instance_id) {
+                return values.get(property).cloned();
+            }
+        }
+        None
+    }
+
     pub fn referrers(&self, instance_id: &str) -> Vec<(String, String, String)> {
         let mut result = Vec::new();
         for (def_id, list) in &self.instances {
@@ -404,18 +419,7 @@ fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UnitDef {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base: Option<String>,
-    #[serde(default = "default_unit_factor")]
-    pub factor: f64,
-}
-
-fn default_unit_factor() -> f64 {
-    1.0
-}
+pub use crate::formula::UnitDef;
 
 fn resolve_base_unit(unit: &str, units: &HashMap<String, UnitDef>) -> FormulaResult<String> {
     let mut current = unit.to_string();
@@ -442,7 +446,15 @@ fn inferred_unit(
 ) -> FormulaResult<Option<String>> {
     use crate::formula::{Ast, BinOp};
     match ast {
-        Ast::Number(_) | Ast::Bool(_) | Ast::Choice(_) | Ast::Call { .. } => Ok(None),
+        Ast::Number(_) | Ast::Bool(_) | Ast::Choice(_) => Ok(None),
+        Ast::Call { name, args } if name == "convert" => {
+            if let Some(Ast::Choice(unit)) = args.get(2) {
+                Ok(Some(resolve_base_unit(unit, units)?))
+            } else {
+                Ok(None)
+            }
+        }
+        Ast::Call { .. } => Ok(None),
         Ast::Variable(name) => match defs.get(name).and_then(|def| def.unit.clone()) {
             Some(unit) => Ok(Some(resolve_base_unit(&unit, units)?)),
             None => Ok(None),
@@ -934,7 +946,7 @@ impl EvalContext {
                         }),
                     }
                 };
-                let value = eval_formula(text, &resolver, &self.curves)?;
+                let value = self.eval_with_context(text, &resolver)?;
                 value.as_num().ok_or_else(|| FormulaError::TypeMismatch {
                     expected: "number".to_string(),
                     found: value.type_name().to_string(),
@@ -972,10 +984,25 @@ impl EvalContext {
         self.resolve_inner(name, &visiting)
     }
 
+    fn eval_with_context(
+        &self,
+        text: &str,
+        resolver: &dyn Fn(&str) -> FormulaResult<Value>,
+    ) -> FormulaResult<Value> {
+        let entities = self.entities.clone();
+        let lookup: crate::formula::EntityLookup =
+            std::rc::Rc::new(move |id: &str, property: &str| {
+                entities.borrow().find_prop(id, property)
+            });
+        crate::formula::with_entity_context(Some(lookup), Some(self.units.clone()), || {
+            eval_formula(text, resolver, &self.curves)
+        })
+    }
+
     pub fn eval(&self, text: &str) -> FormulaResult<Value> {
         let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
         let resolver = |name: &str| self.resolve_inner(name, &visiting);
-        eval_formula(text, &resolver, &self.curves)
+        self.eval_with_context(text, &resolver)
     }
 
     pub fn eval_dynamic(
@@ -986,7 +1013,7 @@ impl EvalContext {
     ) -> FormulaResult<Value> {
         let visiting: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
         let resolver = |name: &str| self.resolve_dynamic(name, state, roll, &visiting);
-        eval_formula(text, &resolver, &self.curves)
+        self.eval_with_context(text, &resolver)
     }
 
     fn resolve_dynamic(
@@ -1036,7 +1063,7 @@ impl EvalContext {
                         found: "none".to_string(),
                     })?;
                 let resolver = |inner: &str| self.resolve_dynamic(inner, state, roll, visiting);
-                let result = eval_formula(&formula, &resolver, &self.curves);
+                let result = self.eval_with_context(&formula, &resolver);
                 visiting.borrow_mut().remove(name);
                 result?
             }
@@ -1097,7 +1124,7 @@ impl EvalContext {
                         found: "none".to_string(),
                     })?;
                 let resolver = |inner: &str| self.resolve_inner(inner, visiting);
-                let result = eval_formula(&formula, &resolver, &self.curves);
+                let result = self.eval_with_context(&formula, &resolver);
                 visiting.borrow_mut().remove(name);
                 result?
             }
@@ -1498,6 +1525,55 @@ mod tests {
             reversed.resolve("total").unwrap()
         );
         assert_eq!(forward.resolve("total").unwrap(), Value::Num(104.5));
+    }
+
+    #[test]
+    fn prop_exists_and_convert_traverse_relationships() {
+        let runtime = EntityRuntime::new(
+            [(
+                "customer".to_string(),
+                vec![
+                    (
+                        "spending".to_string(),
+                        VarKind::Number,
+                        Value::Num(0.0),
+                        None,
+                    ),
+                    ("active".to_string(), VarKind::Bool, Value::Bool(true), None),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+            [(
+                "customer".to_string(),
+                vec![(
+                    "c1".to_string(),
+                    HashMap::from([
+                        ("spending".to_string(), Value::Num(10.0)),
+                        ("active".to_string(), Value::Bool(true)),
+                    ]),
+                )],
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let units = vec![UnitDef {
+            id: "min".to_string(),
+            base: Some("s".to_string()),
+            factor: 60.0,
+        }];
+        let derived = VariableDef::derived(
+            "traversed",
+            VarKind::Number,
+            "prop(\"c1\", \"spending\") + convert(2, \"min\", \"s\")",
+        );
+        let c = ctx(vec![derived], &[])
+            .with_entities(runtime)
+            .with_unit_defs(units);
+        assert_eq!(c.resolve("traversed").unwrap(), Value::Num(130.0));
+        assert_eq!(c.eval("exists(\"c1\")").unwrap(), Value::Bool(true));
+        assert_eq!(c.eval("exists(\"ghost\")").unwrap(), Value::Bool(false));
+        assert!(c.eval("prop(\"ghost\", \"spending\")").is_err());
     }
 
     #[test]
