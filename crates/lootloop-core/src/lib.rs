@@ -81,6 +81,6 @@ pub use validation::{ValidationIssue, ensure_valid, validate_project};
 pub use variables::StateUpdate;
 pub use variables::{
     AggregateOp, AggregateSpec, EntityInstanceValues, EntityPropertyRuntime, EntityRuntime,
-    EvalContext, FormulaOrValue, RESERVED_NAMES, SharedEntities, UpdateTrigger, VarKind, VarRole,
-    VariableDef, is_valid_identifier, shared_entities,
+    EvalContext, FormulaOrValue, RESERVED_NAMES, SharedEntities, UnitDef, UpdateTrigger, VarKind,
+    VarRole, VariableDef, is_valid_identifier, shared_entities,
 };

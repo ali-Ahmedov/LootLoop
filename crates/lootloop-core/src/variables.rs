@@ -387,6 +387,7 @@ pub struct EvalContext {
     curves: HashMap<String, Curve>,
     duplicate_id: Option<String>,
     entities: SharedEntities,
+    units: HashMap<String, UnitDef>,
 }
 
 fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()> {
@@ -403,19 +404,54 @@ fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnitDef {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default = "default_unit_factor")]
+    pub factor: f64,
+}
+
+fn default_unit_factor() -> f64 {
+    1.0
+}
+
+fn resolve_base_unit(unit: &str, units: &HashMap<String, UnitDef>) -> FormulaResult<String> {
+    let mut current = unit.to_string();
+    let mut visited: Vec<String> = Vec::new();
+    loop {
+        if visited.contains(&current) {
+            return Err(FormulaError::CircularReference(current));
+        }
+        visited.push(current.clone());
+        match units.get(&current) {
+            Some(def) => match &def.base {
+                Some(base) => current = base.clone(),
+                None => return Ok(current),
+            },
+            None => return Ok(current),
+        }
+    }
+}
+
 fn inferred_unit(
     ast: &crate::formula::Ast,
     defs: &HashMap<String, VariableDef>,
+    units: &HashMap<String, UnitDef>,
 ) -> FormulaResult<Option<String>> {
     use crate::formula::{Ast, BinOp};
     match ast {
         Ast::Number(_) | Ast::Bool(_) | Ast::Choice(_) | Ast::Call { .. } => Ok(None),
-        Ast::Variable(name) => Ok(defs.get(name).and_then(|def| def.unit.clone())),
-        Ast::Neg(inner) => inferred_unit(inner, defs),
+        Ast::Variable(name) => match defs.get(name).and_then(|def| def.unit.clone()) {
+            Some(unit) => Ok(Some(resolve_base_unit(&unit, units)?)),
+            None => Ok(None),
+        },
+        Ast::Neg(inner) => inferred_unit(inner, defs, units),
         Ast::Not(_) => Ok(None),
         Ast::Binary { op, left, right } => {
-            let left_unit = inferred_unit(left, defs)?;
-            let right_unit = inferred_unit(right, defs)?;
+            let left_unit = inferred_unit(left, defs, units)?;
+            let right_unit = inferred_unit(right, defs, units)?;
             match op {
                 BinOp::Add | BinOp::Sub => {
                     if let (Some(l), Some(r)) = (&left_unit, &right_unit)
@@ -494,7 +530,13 @@ impl EvalContext {
             curves,
             duplicate_id,
             entities: shared_entities(EntityRuntime::default()),
+            units: HashMap::new(),
         }
+    }
+
+    pub fn with_unit_defs(mut self, defs: Vec<UnitDef>) -> Self {
+        self.units = defs.into_iter().map(|def| (def.id.clone(), def)).collect();
+        self
     }
 
     pub fn with_entities(mut self, runtime: EntityRuntime) -> Self {
@@ -658,7 +700,7 @@ impl EvalContext {
                     }
                     if let Some(formula) = &def.formula {
                         let ast = crate::formula::parse(formula)?;
-                        inferred_unit(&ast, &self.defs)?;
+                        inferred_unit(&ast, &self.defs, &self.units)?;
                         let mut referenced = Vec::new();
                         crate::formula::collect_variables(&ast, &mut referenced);
                         for name in &referenced {
@@ -1309,8 +1351,30 @@ mod tests {
         assert!(c.validate().is_err());
         let mut ok = VariableDef::derived("ok", VarKind::Number, "gold + 5");
         ok.formula = Some("gold + 5".to_string());
-        let c = ctx(vec![gold, seconds, ok], &[]);
+        let c = ctx(vec![gold.clone(), seconds.clone(), ok], &[]);
         assert!(c.validate().is_ok());
+
+        let mut minutes = VariableDef::input("minutes", VarKind::Number, Value::Num(1.0));
+        minutes.unit = Some("min".to_string());
+        let mixed = VariableDef::derived("mixed", VarKind::Number, "minutes + seconds");
+        let units = vec![
+            UnitDef {
+                id: "min".to_string(),
+                base: Some("s".to_string()),
+                factor: 60.0,
+            },
+            UnitDef {
+                id: "s".to_string(),
+                base: None,
+                factor: 1.0,
+            },
+        ];
+        let c = ctx(vec![gold.clone(), seconds, minutes.clone(), mixed], &[])
+            .with_unit_defs(units.clone());
+        assert!(c.validate().is_ok());
+        let bad_mix = VariableDef::derived("bad_mix", VarKind::Number, "gold + minutes");
+        let c = ctx(vec![gold, minutes, bad_mix], &[]).with_unit_defs(units);
+        assert!(c.validate().is_err());
     }
 
     #[test]

@@ -25,6 +25,18 @@
         "assertions": { "type": "array", "items": { "$ref": "#/$defs/presetAssertion" } },
         "entity_defs": { "type": "array", "items": { "$ref": "#/$defs/entityDef" } },
         "entity_instances": { "type": "array", "items": { "$ref": "#/$defs/entityInstance" } },
+        "unit_defs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string" },
+              "base": { "type": "string" },
+              "factor": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        },
         "subsystems": {
           "type": "array",
           "items": {
@@ -395,6 +407,7 @@
         "track_variables": { "type": "array", "items": { "type": "string" } },
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
         "time_step": { "$ref": "#/$defs/formulaOrValue" },
+        "clock_domain": { "type": "string" },
         "track_events": { "type": "boolean" },
         "invariants": {
           "type": "array",
@@ -417,7 +430,8 @@
               "at": { "$ref": "#/$defs/formulaOrValue" },
               "source_id": { "type": "string" },
               "every": { "$ref": "#/$defs/formulaOrValue" },
-              "max_fires": { "type": "integer", "minimum": 1 }
+              "max_fires": { "type": "integer", "minimum": 1 },
+              "domain": { "type": "string" }
             }
           }
         },

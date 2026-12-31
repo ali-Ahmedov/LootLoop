@@ -853,6 +853,7 @@ pub fn migrate_v1_project_with_report(
         entity_defs: Vec::new(),
         entity_instances: Vec::new(),
         subsystems: Vec::new(),
+        unit_defs: Vec::new(),
     };
     (project, warnings)
 }
@@ -865,6 +866,7 @@ pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
         curves_map(&project.curves).unwrap_or_default(),
     )
     .with_entities_shared(project_entities(project))
+    .with_unit_defs(project.unit_defs.clone())
     .validate();
     levels.insert(
         "FORMULA_VALID".to_string(),
@@ -1101,6 +1103,56 @@ fn validate_entities(project: &ProjectV2) -> Result<()> {
     Ok(())
 }
 
+fn validate_unit_defs(project: &ProjectV2) -> Result<()> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, def) in project.unit_defs.iter().enumerate() {
+        if seen.contains(&def.id.as_str()) {
+            return Err(CoreError::Validation(format!(
+                "project.unit_defs[{i}].id: duplicate unit id {}",
+                def.id
+            )));
+        }
+        seen.push(&def.id);
+        if !def.factor.is_finite() || def.factor <= 0.0 {
+            return Err(CoreError::Validation(format!(
+                "project.unit_defs[{i}].factor: unit {} factor {} must be finite and > 0",
+                def.id, def.factor
+            )));
+        }
+        if let Some(base) = &def.base
+            && !project.unit_defs.iter().any(|d| &d.id == base)
+        {
+            return Err(CoreError::Validation(format!(
+                "project.unit_defs[{i}].base: unit {} references unknown base unit {base}",
+                def.id
+            )));
+        }
+    }
+    let units: std::collections::HashMap<String, lootloop_core::UnitDef> = project
+        .unit_defs
+        .iter()
+        .cloned()
+        .map(|def| (def.id.clone(), def))
+        .collect();
+    for def in &project.unit_defs {
+        let mut current = def.id.clone();
+        let mut visited: Vec<String> = Vec::new();
+        loop {
+            if visited.contains(&current) {
+                return Err(CoreError::Validation(format!(
+                    "project.unit_defs: unit conversion cycle involving {current}"
+                )));
+            }
+            visited.push(current.clone());
+            match units.get(&current).and_then(|d| d.base.clone()) {
+                Some(base) => current = base,
+                None => break,
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_subsystems(project: &ProjectV2) -> Result<()> {
     let mut seen: Vec<&str> = Vec::new();
     for (i, subsystem) in project.subsystems.iter().enumerate() {
@@ -1151,9 +1203,11 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
         std::collections::HashMap::new(),
     )
     .with_entities_shared(project_entities(project))
+    .with_unit_defs(project.unit_defs.clone())
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
     validate_entities(project)?;
+    validate_unit_defs(project)?;
     validate_subsystems(project)?;
     lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
     for (i, scenario) in project.scenarios.iter().enumerate() {

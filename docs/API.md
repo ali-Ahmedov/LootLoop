@@ -50,11 +50,14 @@ updates?, reset_when?, reset_run_start?, min?, max?, unit?}`
 - `min`/`max`: optional bounds (formula-or-value) enforced on
   resolve; bound formulas may reference `input` variables only
   (not the variable itself, not state/derived/roll names).
-- `unit`: optional unit label. Derived-formula validation rejects
-  `+`/`-`/comparisons between operands with different known units
-  (unknown/unitless is compatible with anything). Units are
-  validation metadata only — no runtime conversion (author
-  conversions explicitly in formulas).
+- `unit`: optional unit label. `project.unit_defs[]`
+  (`{id, base?, factor?}`) declares conversions to a base unit
+  (1 unit = factor × base, chains allowed, cycles rejected).
+  Derived-formula validation resolves operands to base units and
+  rejects `+`/`-`/comparisons across different base dimensions
+  (unknown/unitless is compatible with anything). Values stay
+  plain numbers at runtime — author conversions explicitly in
+  formulas (e.g. `seconds / 60`) using the declared factors.
 - `updates` (state only): `[{on: "attempt"|"success"|"failure",
 effect}]` applied after outcomes; `on: attempt` also fires on
   skipped attempts.
@@ -171,7 +174,11 @@ state carries across steps, the template's stop conditions do not
 apply per step, and the run result aggregates attempts/grants/samples
 across steps. Exact queries report activity sequences as unsupported.
 
-Optional `events: [{id, at, source_id, every?, max_fires?}]` plus
+Optional `events: [{id, at, source_id, every?, max_fires?,
+domain?}]` plus `clock_domain` on the scenario: an event with a
+`domain` fires only when it equals the scenario's `clock_domain`
+(domainless events always fire). Invariants are checked after
+every committed event and after every attempt. Plus
 `time_step` (default 1 per attempt) form a discrete-event clock:
 time starts at 0 and advances by `time_step` after each attempt;
 before an attempt, all events with `at <= now` fire in time order

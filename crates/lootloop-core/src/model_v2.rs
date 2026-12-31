@@ -133,6 +133,8 @@ pub struct ProjectV2 {
     pub entity_instances: Vec<EntityInstanceDef>,
     #[serde(default)]
     pub subsystems: Vec<SubsystemDef>,
+    #[serde(default)]
+    pub unit_defs: Vec<crate::variables::UnitDef>,
 }
 
 pub const SCHEMA_VERSION_V2: u32 = 2;
