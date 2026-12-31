@@ -1,18 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export const V2_PRESET_FILES = [
-  "rpg-grind.json",
-  "gacha-pity.json",
-  "looter-shooter.json",
-];
+export const V2_PRESET_FILES = ["rpg-grind.json", "gacha-pity.json", "looter-shooter.json"];
 
 export const V2_PRESET_DESCRIPTIONS: Record<string, string> = {
   "rpg-grind.json":
     "Battle wild monsters for XP and gold (curve-based levels), then spend gold in the shop.",
-  "gacha-pity.json":
-    "Pull for the featured weapon; pity raises the odds until a hard guarantee.",
-  "looter-shooter.json":
-    "Enemy drops, ambush finds, and d20 headshot checks with armor piercing.",
+  "gacha-pity.json": "Pull for the featured weapon; pity raises the odds until a hard guarantee.",
+  "looter-shooter.json": "Enemy drops, ambush finds, and d20 headshot checks with armor piercing.",
 };
 
 export interface ApiEnvelope<T> {
@@ -26,9 +20,7 @@ function unwrapEnvelope<T>(raw: unknown): T {
   }
   const envelope = raw as { schema_version?: unknown; data?: unknown };
   if (envelope.schema_version !== 1) {
-    throw new Error(
-      `unsupported envelope schema_version: ${String(envelope.schema_version)}`,
-    );
+    throw new Error(`unsupported envelope schema_version: ${String(envelope.schema_version)}`);
   }
   if (!("data" in envelope)) {
     throw new Error("invalid envelope: missing data");
@@ -92,10 +84,7 @@ export interface HistogramBin {
   count: number;
 }
 
-export function histogramBins(
-  series: readonly number[],
-  binCount = 10,
-): HistogramBin[] {
+export function histogramBins(series: readonly number[], binCount = 10): HistogramBin[] {
   const values = series.filter((value) => Number.isFinite(value));
   if (values.length === 0) {
     return [];
@@ -131,9 +120,7 @@ export async function validateV2Project(projectJson: string): Promise<unknown> {
   return unwrapEnvelope<unknown>(raw);
 }
 
-export async function migrateV1Project(
-  project: unknown,
-): Promise<Record<string, unknown>> {
+export async function migrateV1Project(project: unknown): Promise<Record<string, unknown>> {
   const raw = await invoke<unknown>("migrate_v1_command", { project });
   return unwrapEnvelope<Record<string, unknown>>(raw);
 }

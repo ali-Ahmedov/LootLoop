@@ -51,10 +51,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
-            "anyOf": [
-              { "required": ["literal"] },
-              { "required": ["formula"] }
-            ]
+            "anyOf": [{ "required": ["literal"] }, { "required": ["formula"] }]
           }
         }
       }
@@ -74,7 +71,9 @@
         "id": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "role": { "enum": ["input", "derived", "state"] },
         "kind": { "enum": ["number", "boolean", "choice"] },
-        "default": { "description": "number, boolean, or string; required unless role is derived; forbidden for derived" },
+        "default": {
+          "description": "number, boolean, or string; required unless role is derived; forbidden for derived"
+        },
         "formula": { "type": "string", "description": "required for derived; max 500 chars" },
         "options": { "type": "array", "items": { "type": "string" } },
         "updates": { "type": "array", "items": { "$ref": "#/$defs/stateUpdate" } },

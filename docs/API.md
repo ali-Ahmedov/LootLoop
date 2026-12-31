@@ -15,16 +15,16 @@ formula strings.
 
 ## project
 
-| Field | Type | Notes |
-|---|---|---|
-| `id`, `name` | string | required |
-| `items[]` | item | see below |
-| `categories[]` | `{id, name}` | grouping for items |
-| `variables[]` | variable | see below |
-| `curves[]` | curve | lookup tables usable in formulas |
-| `sources[]` | source | what gets rolled |
-| `profiles[]` | `{id, name, inputs}` | reusable input sets |
-| `scenarios[]` | scenario | runnable definitions |
+| Field          | Type                                                                               | Notes                                                                                                                                              |
+| -------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `name`   | string                                                                             | required                                                                                                                                           |
+| `items[]`      | item                                                                               | see below                                                                                                                                          |
+| `categories[]` | `{id, name}`                                                                       | grouping for items                                                                                                                                 |
+| `variables[]`  | variable                                                                           | see below                                                                                                                                          |
+| `curves[]`     | curve                                                                              | lookup tables usable in formulas                                                                                                                   |
+| `sources[]`    | source                                                                             | what gets rolled                                                                                                                                   |
+| `profiles[]`   | `{id, name, inputs}`                                                               | reusable input sets                                                                                                                                |
+| `scenarios[]`  | scenario                                                                           | runnable definitions                                                                                                                               |
 | `assertions[]` | `{id, scenario_id, variable, stat?, percentile?, op, expected, tolerance?, seed?}` | bundled checks run by `lootloop-cli assert` without `--op`/`--expected`; `stat` defaults to `percentile` (50), `op` is `at-least`/`at-most`/`near` |
 
 ## item
@@ -48,7 +48,7 @@ updates?, reset_when?, reset_run_start?, min?, max?, unit?}`
   `options`; enforced for defaults and for scenario/profile values).
 - `min`/`max`: optional numeric bounds enforced on resolve.
 - `updates` (state only): `[{on: "attempt"|"success"|"failure",
-  effect}]` applied after outcomes; `on: attempt` also fires on
+effect}]` applied after outcomes; `on: attempt` also fires on
   skipped attempts.
 - `reset_run_start: true` reapplies the initial value at run start;
   `reset_when: "formula"` reapplies it at attempt start whenever the

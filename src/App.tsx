@@ -37,13 +37,7 @@ import {
   type V2RunReport,
 } from "./v2";
 
-type SectionId =
-  | "projects"
-  | "tables"
-  | "simulate"
-  | "assertions"
-  | "compare"
-  | "v2";
+type SectionId = "projects" | "tables" | "simulate" | "assertions" | "compare" | "v2";
 
 interface Section {
   id: SectionId;
@@ -1057,12 +1051,7 @@ function App() {
           return;
         }
         const runs = Math.trunc(parsedRuns);
-        const report = await runV2Scenario(
-          v2Json,
-          v2ScenarioId,
-          seed,
-          runs,
-        );
+        const report = await runV2Scenario(v2Json, v2ScenarioId, seed, runs);
         setV2Report(report);
         setV2Result(JSON.stringify(report, null, 2));
         setNotice({ kind: "info", text: "V2 scenario completed" });
@@ -1088,17 +1077,14 @@ function App() {
     return (
       <section className="panel">
         <p>
-          Paste a schema v2 project JSON (see the bundled fixtures and the
-          CLI schema), validate it, then run its first scenario with a seed.
-          Results are exact where supported, otherwise simulated.
+          Paste a schema v2 project JSON (see the bundled fixtures and the CLI schema), validate it,
+          then run its first scenario with a seed. Results are exact where supported, otherwise
+          simulated.
         </p>
         <div className="editor-form">
           <label>
             Preset
-            <select
-              value={v2PresetFile}
-              onChange={(event) => setV2PresetFile(event.target.value)}
-            >
+            <select value={v2PresetFile} onChange={(event) => setV2PresetFile(event.target.value)}>
               {V2_PRESET_FILES.map((preset) => (
                 <option key={preset} value={preset}>
                   {preset.replace(".json", "").split("-").join(" ")}
@@ -1122,17 +1108,11 @@ function App() {
         </label>
         <label>
           Seed
-          <input
-            value={v2Seed}
-            onChange={(event) => setV2Seed(event.target.value)}
-          />
+          <input value={v2Seed} onChange={(event) => setV2Seed(event.target.value)} />
         </label>
         <label>
           Runs
-          <input
-            value={v2Runs}
-            onChange={(event) => setV2Runs(event.target.value)}
-          />
+          <input value={v2Runs} onChange={(event) => setV2Runs(event.target.value)} />
         </label>
         {v2ScenarioIds.length > 0 && (
           <label>
@@ -1140,9 +1120,7 @@ function App() {
             <select
               value={v2ScenarioId ?? ""}
               onChange={(event) => {
-                setV2ScenarioId(
-                  event.target.value === "" ? null : event.target.value,
-                );
+                setV2ScenarioId(event.target.value === "" ? null : event.target.value);
                 setV2Report(null);
                 setV2Result("");
               }}
@@ -1183,9 +1161,8 @@ function App() {
             )}
             {v2Report.samples !== null && (
               <p>
-                Tracked value over {v2Report.samples.count} attempts — mean:{" "}
-                {v2Report.samples.mean}, median: {v2Report.samples.p50},
-                stddev: {v2Report.samples.stddev}
+                Tracked value over {v2Report.samples.count} attempts — mean: {v2Report.samples.mean}
+                , median: {v2Report.samples.p50}, stddev: {v2Report.samples.stddev}
               </p>
             )}
             {v2Report.samples !== null &&
@@ -1206,12 +1183,7 @@ function App() {
                   )
                   .join(" ");
                 return (
-                  <svg
-                    width="260"
-                    height="60"
-                    role="img"
-                    aria-label="Tracked value over attempts"
-                  >
+                  <svg width="260" height="60" role="img" aria-label="Tracked value over attempts">
                     <polyline fill="none" stroke="currentColor" points={points} />
                   </svg>
                 );
@@ -1227,15 +1199,9 @@ function App() {
                 const maxCount = Math.max(...bins.map((bin) => bin.count));
                 const barWidth = 260 / bins.length;
                 return (
-                  <svg
-                    width="260"
-                    height="60"
-                    role="img"
-                    aria-label="Tracked value distribution"
-                  >
+                  <svg width="260" height="60" role="img" aria-label="Tracked value distribution">
                     {bins.map((bin, i) => {
-                      const height =
-                        maxCount === 0 ? 0 : (bin.count / maxCount) * 45;
+                      const height = maxCount === 0 ? 0 : (bin.count / maxCount) * 45;
                       return (
                         <rect
                           key={i}
@@ -1256,8 +1222,7 @@ function App() {
               })()}
             <p>
               Attempts: {v2Report.attempts_done}
-              {v2Report.stopped_by !== null &&
-                ` (stopped by ${v2Report.stopped_by})`}
+              {v2Report.stopped_by !== null && ` (stopped by ${v2Report.stopped_by})`}
             </p>
             {Object.entries(v2Report.grants_total).map(([item, quantity]) => (
               <p key={item}>
@@ -1281,13 +1246,11 @@ function App() {
             <p>
               Ran {v2Report.runs} times from seed {v2Report.seed}
             </p>
-            {Object.entries(v2Report.mean_grants_total).map(
-              ([item, quantity]) => (
-                <p key={item}>
-                  {item}: {quantity} granted on average per run
-                </p>
-              ),
-            )}
+            {Object.entries(v2Report.mean_grants_total).map(([item, quantity]) => (
+              <p key={item}>
+                {item}: {quantity} granted on average per run
+              </p>
+            ))}
           </div>
         )}
         {v2Result !== "" && <pre>{v2Result}</pre>}
