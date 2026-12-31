@@ -144,6 +144,37 @@ Determinism: same-seed reproducibility tests across RNG,
 scheduler, streams. Performance: full suite runs in seconds;
 4500-kill simulations sub-second; no perf regressions known.
 
+## Stabilization phase (2026-12-31, post-9.5 review)
+
+Architecture is **frozen**: no new primitives without a failing
+scenario demonstrating the gap. This phase added tests only
+(plus documentation); it found no defects in the probed
+interactions:
+
+- Nested depth-3 trigger failure rolls back entity creation,
+  transfers, inventory, and scheduler cancellation (snapshot
+  restore verified at every level).
+- Invariants are enforced after every fired event and every
+  attempt; a violation introduced by an event is reported even
+  though later attempts might have repaired it.
+- Named-stream outcomes are unchanged when unrelated plain rolls
+  fire as events between attempts (scenario-level isolation).
+- Scheduler: randomized ordering property (20 seeds × 50 events,
+  (time, sequence) monotonic), FIFO ties stable across recurring
+  reschedules, cancel-by-id is permanent for that id (documented).
+- Delete+recreate of an instance id in one outcome is legal and
+  later reads see the new instance; deleting a referenced
+  instance is rejected.
+- `convert()` across a two-hop unit chain (min→s→ms) verified;
+  incompatible dimensions rejected.
+- Adaptive runs never report `stable` on max-runs exhaustion;
+  Pareto with an unsatisfiable constraint returns an empty
+  frontier (never an infeasible candidate as feasible).
+
+Freeze policy going forward: presets/benchmarks are the
+regression suite; new engine capability requires a benchmark or
+test that cannot be expressed today, recorded here first.
+
 ## Verdict
 
 The directive's acceptance criteria are met for the implemented
