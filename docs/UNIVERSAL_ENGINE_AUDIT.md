@@ -203,6 +203,11 @@ filter_property}` over instance collections (store benchmark
 
 ## Known limitations (documented, not hidden)
 
+> Superseded in part by the Structural wave 2 addendum above and
+> `docs/FINAL_ENGINE_REPORT.md` (capability matrix + limitation
+> register). Entity/scheduler/stream/solver items below describe
+> the state at first audit time.
+
 - No entity instances/collections: N entities = N flat variables
   (plus the inventory map). No indexed/vector values in formulas.
 - Time is attempt/step-based; no scheduled/delayed/continuous
