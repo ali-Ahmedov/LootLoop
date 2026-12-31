@@ -857,6 +857,21 @@ fn run_command(
         "final_state": final_state,
         "samples": samples_json,
     });
+    if !result.samples_multi.is_empty() {
+        let mut multi = serde_json::Map::new();
+        for (name, series) in &result.samples_multi {
+            multi.insert(
+                name.clone(),
+                serde_json::json!({
+                    "count": series.len(),
+                    "mean": sample_mean(series),
+                    "p50": percentile(series, 50.0),
+                    "p90": percentile(series, 90.0),
+                }),
+            );
+        }
+        payload["samples_multi"] = serde_json::Value::Object(multi);
+    }
     if scenario.track_events {
         payload["trace"] = serde_json::json!(
             result

@@ -49,6 +49,10 @@ Universal-engine benchmarks (same engine, no genre code):
   simulated progression: state `level` increments on threshold
   outcomes, quest source (40% XP / 25% gold), `sell_all_items`
   vendor step. 20 blocks (~4h) reach ~level 24 at seed 42.
+- `factory-production.v2.json` — production chain composing
+  machine entities (aggregate avg rate over active machines),
+  scheduled process/assemble/ship events, a breakdown+repair event
+  pair mutating entity state mid-run, and a subsystem contract.
 - `emberdeep.v2.json` — roguelite attrition, *simplified to one act*:
   threat/power damage formulas with a per-run variance factor rolled
   on the first fight, camp heal, activity `steps` for the node

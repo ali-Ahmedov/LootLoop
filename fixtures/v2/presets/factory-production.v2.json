@@ -1,0 +1,329 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "benchmark-factory",
+    "name": "Factory Production Chain (benchmark)",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "goods_price",
+        "name": "Goods price",
+        "label": "Goods price",
+        "role": "input",
+        "kind": "number",
+        "default": 35
+      },
+      {
+        "id": "storage_level",
+        "name": "Storage level",
+        "label": "Storage level",
+        "role": "input",
+        "kind": "number",
+        "default": 1
+      },
+      {
+        "id": "avg_rate",
+        "name": "Avg active machine rate",
+        "label": "Avg active machine rate",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "machine",
+          "property": "rate",
+          "op": "avg",
+          "filter_property": "active"
+        }
+      },
+      {
+        "id": "ore",
+        "name": "Ore",
+        "label": "Ore",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "parts",
+        "name": "Parts",
+        "label": "Parts",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "max": "100 + 100 * storage_level"
+      },
+      {
+        "id": "goods",
+        "name": "Goods",
+        "label": "Goods",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "cash",
+        "name": "Cash",
+        "label": "Cash",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "mine",
+        "name": "Mine ore",
+        "kind": "integer_range",
+        "min": 4,
+        "max": 9,
+        "outcomes": [
+          {
+            "id": "mine",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "ore",
+                "value": "roll_value"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "process",
+        "name": "Process ore",
+        "kind": "normal",
+        "mean": "avg_rate",
+        "stddev": 2,
+        "condition": "ore > 0",
+        "outcomes": [
+          {
+            "id": "process",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "parts",
+                "value": "min(ore, max(roll_value, 0))"
+              },
+              {
+                "type": "subtract",
+                "variable": "ore",
+                "value": "min(ore, max(roll_value, 0))"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "assemble",
+        "name": "Assemble goods",
+        "kind": "chance",
+        "probability": 1,
+        "condition": "parts >= 2",
+        "outcomes": [
+          {
+            "id": "assemble",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "parts",
+                "value": 2
+              },
+              {
+                "type": "add",
+                "variable": "goods",
+                "value": 1
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "ship",
+        "name": "Ship goods",
+        "kind": "chance",
+        "probability": 1,
+        "condition": "goods >= 1",
+        "outcomes": [
+          {
+            "id": "ship",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "goods",
+                "value": 1
+              },
+              {
+                "type": "add",
+                "variable": "cash",
+                "value": "goods_price"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "breakdown",
+        "name": "Machine breakdown",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "break",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "set_entity_property",
+                "entity": "machine-1",
+                "property": "active",
+                "value": "false"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "repair",
+        "name": "Repair machine-1",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "repair",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "set_entity_property",
+                "entity": "machine-1",
+                "property": "active",
+                "value": "true"
+              },
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": 25
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      }
+    ],
+    "profiles": [],
+    "scenarios": [
+      {
+        "id": "production-day",
+        "name": "Production day (66 ticks)",
+        "source_id": "mine",
+        "attempts": 66,
+        "track_variable": "cash",
+        "track_variables": [
+          "parts",
+          "goods"
+        ],
+        "time_step": 1,
+        "events": [
+          {
+            "id": "process-ev",
+            "at": 3,
+            "source_id": "process",
+            "every": 4
+          },
+          {
+            "id": "assemble-ev",
+            "at": 5,
+            "source_id": "assemble",
+            "every": 4
+          },
+          {
+            "id": "ship-ev",
+            "at": 7,
+            "source_id": "ship",
+            "every": 4
+          },
+          {
+            "id": "breakdown-ev",
+            "at": 14,
+            "source_id": "breakdown"
+          },
+          {
+            "id": "repair-ev",
+            "at": 26,
+            "source_id": "repair"
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "day-profitable",
+        "scenario_id": "production-day",
+        "variable": "cash",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-least",
+        "expected": 400
+      }
+    ],
+    "entity_defs": [
+      {
+        "id": "machine",
+        "name": "Machine",
+        "properties": [
+          {
+            "id": "rate",
+            "kind": "number",
+            "default": 5
+          },
+          {
+            "id": "active",
+            "kind": "boolean",
+            "default": true
+          }
+        ]
+      }
+    ],
+    "entity_instances": [
+      {
+        "id": "machine-1",
+        "def_id": "machine",
+        "values": {
+          "rate": 6
+        }
+      },
+      {
+        "id": "machine-2",
+        "def_id": "machine",
+        "values": {
+          "rate": 4
+        }
+      },
+      {
+        "id": "machine-3",
+        "def_id": "machine",
+        "values": {
+          "rate": 8
+        }
+      }
+    ],
+    "subsystems": [
+      {
+        "id": "production",
+        "scenario_id": "production-day",
+        "requires": [
+          "goods_price",
+          "storage_level"
+        ]
+      }
+    ]
+  }
+}
