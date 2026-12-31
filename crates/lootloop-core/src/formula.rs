@@ -682,7 +682,8 @@ fn eval_call(
             }
             finite(x.clamp(lo, hi))
         }
-        "floor" | "ceil" | "round" | "abs" | "sqrt" | "log" | "exp" => {
+        "floor" | "ceil" | "round" | "abs" | "sqrt" | "log" | "exp" | "log10" | "sin" | "cos"
+        | "tan" | "asin" | "acos" | "atan" => {
             if args.len() != 1 {
                 return Err(FormulaError::TypeMismatch {
                     expected: format!("{name} with 1 argument"),
@@ -698,8 +699,28 @@ fn eval_call(
                 "abs" => n.abs(),
                 "sqrt" => n.sqrt(),
                 "log" => n.ln(),
+                "log10" => n.log10(),
+                "sin" => n.sin(),
+                "cos" => n.cos(),
+                "tan" => n.tan(),
+                "asin" => n.asin(),
+                "acos" => n.acos(),
+                "atan" => n.atan(),
                 _ => n.exp(),
             })
+        }
+        "atan2" => {
+            if args.len() != 2 {
+                return Err(FormulaError::TypeMismatch {
+                    expected: "atan2 with 2 arguments".to_string(),
+                    found: format!("{} arguments", args.len()),
+                });
+            }
+            let y = eval(&args[0], vars, curves)?;
+            let x = eval(&args[1], vars, curves)?;
+            let y = y.as_num().ok_or_else(|| type_mismatch("number", &y))?;
+            let x = x.as_num().ok_or_else(|| type_mismatch("number", &x))?;
+            finite(y.atan2(x))
         }
         "pow" => {
             if args.len() != 2 {
@@ -946,6 +967,30 @@ mod tests {
                 .unwrap(),
             20.0
         );
+    }
+
+    #[test]
+    fn trig_and_log10_evaluate() {
+        let empty: HashMap<String, Curve> = HashMap::new();
+        let near = |text: &str, expected: f64| {
+            let got = eval_formula(text, &vars_from(&[]), &empty)
+                .unwrap()
+                .as_num()
+                .unwrap();
+            assert!(
+                (got - expected).abs() < 1e-12,
+                "{text}: {got} vs {expected}"
+            );
+        };
+        near("sin(0)", 0.0);
+        near("cos(0)", 1.0);
+        near("tan(0)", 0.0);
+        near("asin(1)", std::f64::consts::FRAC_PI_2);
+        near("acos(1)", 0.0);
+        near("atan(1)", std::f64::consts::FRAC_PI_4);
+        near("atan2(1, 1)", std::f64::consts::FRAC_PI_4);
+        near("sin(asin(0.5))", 0.5);
+        near("log10(1000)", 3.0);
     }
 
     #[test]

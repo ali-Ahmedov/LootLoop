@@ -69,7 +69,8 @@ Literals: decimal numbers, `true`/`false`, `"choice strings"`.
 Operators: `+ - * / %`, `= != < <= > >=`, `and or not`, unary `-`,
 parentheses. Functions: `if(cond, a, b)` (lazy), `min`, `max`,
 `clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero),
-`abs`, `sqrt`, `pow`, `log` (natural), `exp`, plus curve calls.
+`abs`, `sqrt`, `pow`, `log` (natural), `log10`, `exp`, `sin`, `cos`,
+`tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, plus curve calls.
 No loops, scripts, IO, or randomness inside formulas. Errors are
 structured: unknown name, circular reference, type mismatch, divide
 by zero, overflow/non-finite, and range violations (probabilities
