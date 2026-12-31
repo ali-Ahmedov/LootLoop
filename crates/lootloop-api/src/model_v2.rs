@@ -2157,6 +2157,56 @@ mod tests {
     }
 
     #[test]
+    fn external_multi_location_scenario_validates_and_runs() {
+        const EXTERNAL: &str =
+            include_str!("../../../benchmarks/external-validation/multi-location.v2.json");
+        let project = parse_project_v2(EXTERNAL).unwrap();
+        assert!(validate_project_v2(&project).is_ok());
+        let report = scenario_report(&project, &project.scenarios[0], 42).unwrap();
+        assert!(report["final_state"]["cash"].as_f64().is_some());
+        assert!(report["final_state"]["served"].as_f64().unwrap() > 0.0);
+
+        let mut broken_ref = project.clone();
+        broken_ref.entity_instances[2].values.insert(
+            "loc".to_string(),
+            lootloop_core::FormulaValue::Choice("nowhere".to_string()),
+        );
+        assert!(validate_project_v2(&broken_ref).is_err());
+
+        let mut insolvent = project.clone();
+        for variable in insolvent.variables.iter_mut() {
+            if variable.id == "cash" {
+                variable.default = Some(lootloop_core::FormulaValue::Num(-5000.0));
+            }
+        }
+        let error = scenario_report(&insolvent, &insolvent.scenarios[0], 42)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("solvent"), "error: {error}");
+
+        let curves = curves_map(&project.curves).unwrap();
+        let entities = project_entity_instances(&project);
+        let rows = lootloop_core::run_sweep_with_entities(
+            &project.sources,
+            &project.scenarios[0],
+            &project.variables,
+            &project.profiles,
+            curves,
+            &lootloop_core::SweepSpec {
+                variable: "price_multiplier".to_string(),
+                values: vec![
+                    lootloop_core::FormulaValue::Num(0.9),
+                    lootloop_core::FormulaValue::Num(1.15),
+                ],
+                base_seed: 42,
+            },
+            entities,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
     fn classify_levels_are_honest() {
         let project = parse_project_v2(RPG_PRESET).unwrap();
         let classified = classify_project(&project).unwrap();

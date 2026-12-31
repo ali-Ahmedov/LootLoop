@@ -1,0 +1,614 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "external-multi-location",
+    "name": "Multi-Location Management (external validation)",
+    "items": [],
+    "categories": [],
+    "variables": [
+      {
+        "id": "price_multiplier",
+        "name": "Price multiplier",
+        "label": "Price multiplier",
+        "role": "input",
+        "kind": "number",
+        "default": 1.0
+      },
+      {
+        "id": "staff_north",
+        "name": "North staff",
+        "label": "North staff",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "employee",
+          "property": "",
+          "op": "count",
+          "filter_property": "loc",
+          "filter_value": "north"
+        }
+      },
+      {
+        "id": "avg_productivity",
+        "name": "Avg productivity",
+        "label": "Avg productivity",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "employee",
+          "property": "productivity",
+          "op": "avg",
+          "filter_property": "active"
+        }
+      },
+      {
+        "id": "stock_north",
+        "name": "North stock",
+        "label": "North stock",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "batch",
+          "property": "qty",
+          "op": "sum",
+          "filter_property": "loc",
+          "filter_value": "north"
+        }
+      },
+      {
+        "id": "stock_south",
+        "name": "South stock",
+        "label": "South stock",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "batch",
+          "property": "qty",
+          "op": "sum",
+          "filter_property": "loc",
+          "filter_value": "south"
+        }
+      },
+      {
+        "id": "total_rent",
+        "name": "Total rent",
+        "label": "Total rent",
+        "role": "derived",
+        "kind": "number",
+        "aggregate": {
+          "entity": "location",
+          "property": "rent",
+          "op": "sum"
+        }
+      },
+      {
+        "id": "demand_mean",
+        "name": "Demand mean",
+        "label": "Demand mean",
+        "role": "derived",
+        "kind": "number",
+        "formula": "20 * avg_productivity * pow(prop(\"widget\", \"price\") * price_multiplier / 12, -0.8)"
+      },
+      {
+        "id": "cash",
+        "name": "Cash",
+        "label": "Cash",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "served",
+        "name": "Customers served",
+        "label": "Customers served",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "expenses",
+        "name": "Expenses paid",
+        "label": "Expenses paid",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "sell-north",
+        "name": "sell-north",
+        "kind": "poisson",
+        "mean": "demand_mean",
+        "outcomes": [
+          {
+            "id": "sell",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "cash",
+                "value": "min(roll_value, prop(\"batch-n1\", \"qty\")) * prop(\"widget\", \"price\") * price_multiplier"
+              },
+              {
+                "type": "add",
+                "variable": "served",
+                "value": "min(roll_value, prop(\"batch-n1\", \"qty\"))"
+              },
+              {
+                "type": "set_entity_property",
+                "entity": "batch-n1",
+                "property": "qty",
+                "value": "max(prop(\"batch-n1\", \"qty\") - min(roll_value, prop(\"batch-n1\", \"qty\")), 0)"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sell-south",
+        "name": "sell-south",
+        "kind": "poisson",
+        "mean": "demand_mean",
+        "outcomes": [
+          {
+            "id": "sell",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "add",
+                "variable": "cash",
+                "value": "min(roll_value, prop(\"batch-s1\", \"qty\")) * prop(\"widget\", \"price\") * price_multiplier"
+              },
+              {
+                "type": "add",
+                "variable": "served",
+                "value": "min(roll_value, prop(\"batch-s1\", \"qty\"))"
+              },
+              {
+                "type": "set_entity_property",
+                "entity": "batch-s1",
+                "property": "qty",
+                "value": "max(prop(\"batch-s1\", \"qty\") - min(roll_value, prop(\"batch-s1\", \"qty\")), 0)"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "restock",
+        "name": "Restock north",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "restock",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "create_entity",
+                "entity": "batch-n3",
+                "def_id": "batch",
+                "values": {
+                  "qty": 30,
+                  "product": "\"widget\"",
+                  "loc": "\"north\""
+                }
+              },
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": "30 * prop(\"widget\", \"cost\")"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "expenses-ev",
+        "name": "Daily expenses",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "pay",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": "total_rent"
+              },
+              {
+                "type": "add",
+                "variable": "expenses",
+                "value": "total_rent"
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "breakdown",
+        "name": "Equipment breakdown",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "break",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "set_entity_property",
+                "entity": "eq-north",
+                "property": "condition",
+                "value": 40
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      },
+      {
+        "id": "repair",
+        "name": "Repair equipment",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "repair",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "set_entity_property",
+                "entity": "eq-north",
+                "property": "condition",
+                "value": 95
+              },
+              {
+                "type": "subtract",
+                "variable": "cash",
+                "value": 80
+              }
+            ],
+            "condition": "success"
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "base-price",
+        "name": "Base price",
+        "inputs": {
+          "price_multiplier": 1.0
+        }
+      },
+      {
+        "id": "discount",
+        "name": "Discount 0.9",
+        "inputs": {
+          "price_multiplier": 0.9
+        }
+      },
+      {
+        "id": "premium",
+        "name": "Premium 1.15",
+        "inputs": {
+          "price_multiplier": 1.15
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "trading-week",
+        "name": "Trading week (14 days)",
+        "source_id": "sell-north",
+        "profile_id": "base-price",
+        "attempts": 14,
+        "track_variable": "cash",
+        "track_variables": [
+          "served"
+        ],
+        "time_step": 1,
+        "events": [
+          {
+            "id": "south-sales",
+            "at": 0,
+            "source_id": "sell-south",
+            "every": 1
+          },
+          {
+            "id": "restock-ev",
+            "at": 5,
+            "source_id": "restock"
+          },
+          {
+            "id": "expenses-ev",
+            "at": 7,
+            "source_id": "expenses-ev",
+            "every": 7
+          },
+          {
+            "id": "breakdown-ev",
+            "at": 6,
+            "source_id": "breakdown"
+          },
+          {
+            "id": "repair-ev",
+            "at": 9,
+            "source_id": "repair"
+          }
+        ],
+        "invariants": [
+          {
+            "id": "solvent",
+            "condition": "cash >= -2000"
+          },
+          {
+            "id": "north-stock-nonnegative",
+            "condition": "prop(\"batch-n1\", \"qty\") >= 0"
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "week-solvency",
+        "scenario_id": "trading-week",
+        "variable": "cash",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-least",
+        "expected": 300
+      }
+    ],
+    "entity_defs": [
+      {
+        "id": "location",
+        "name": "Location",
+        "properties": [
+          {
+            "id": "rent",
+            "kind": "number",
+            "default": 0
+          },
+          {
+            "id": "active",
+            "kind": "boolean",
+            "default": true
+          }
+        ]
+      },
+      {
+        "id": "employee",
+        "name": "Employee",
+        "properties": [
+          {
+            "id": "productivity",
+            "kind": "number",
+            "default": 1
+          },
+          {
+            "id": "active",
+            "kind": "boolean",
+            "default": true
+          },
+          {
+            "id": "loc",
+            "kind": "reference",
+            "default": "",
+            "ref_def": "location"
+          }
+        ]
+      },
+      {
+        "id": "product",
+        "name": "Product",
+        "properties": [
+          {
+            "id": "price",
+            "kind": "number",
+            "default": 10
+          },
+          {
+            "id": "cost",
+            "kind": "number",
+            "default": 4
+          },
+          {
+            "id": "supplier",
+            "kind": "reference",
+            "default": "",
+            "ref_def": "supplier"
+          }
+        ]
+      },
+      {
+        "id": "supplier",
+        "name": "Supplier",
+        "properties": [
+          {
+            "id": "lead_days",
+            "kind": "number",
+            "default": 2
+          }
+        ]
+      },
+      {
+        "id": "equipment",
+        "name": "Equipment",
+        "properties": [
+          {
+            "id": "condition",
+            "kind": "number",
+            "default": 80
+          },
+          {
+            "id": "loc",
+            "kind": "reference",
+            "default": "",
+            "ref_def": "location"
+          }
+        ]
+      },
+      {
+        "id": "batch",
+        "name": "Inventory batch",
+        "properties": [
+          {
+            "id": "qty",
+            "kind": "number",
+            "default": 0
+          },
+          {
+            "id": "product",
+            "kind": "reference",
+            "default": "",
+            "ref_def": "product"
+          },
+          {
+            "id": "loc",
+            "kind": "reference",
+            "default": "",
+            "ref_def": "location"
+          }
+        ]
+      }
+    ],
+    "entity_instances": [
+      {
+        "id": "north",
+        "def_id": "location",
+        "values": {
+          "rent": 80
+        }
+      },
+      {
+        "id": "south",
+        "def_id": "location",
+        "values": {
+          "rent": 120
+        }
+      },
+      {
+        "id": "emp-1",
+        "def_id": "employee",
+        "values": {
+          "productivity": 1.2,
+          "loc": "north"
+        }
+      },
+      {
+        "id": "emp-2",
+        "def_id": "employee",
+        "values": {
+          "productivity": 0.9,
+          "loc": "north"
+        }
+      },
+      {
+        "id": "emp-3",
+        "def_id": "employee",
+        "values": {
+          "productivity": 1.0,
+          "loc": "south"
+        }
+      },
+      {
+        "id": "emp-4",
+        "def_id": "employee",
+        "values": {
+          "productivity": 0.7,
+          "loc": "south",
+          "active": false
+        }
+      },
+      {
+        "id": "sup1",
+        "def_id": "supplier",
+        "values": {
+          "lead_days": 2
+        }
+      },
+      {
+        "id": "widget",
+        "def_id": "product",
+        "values": {
+          "price": 12,
+          "cost": 5,
+          "supplier": "sup1"
+        }
+      },
+      {
+        "id": "gadget",
+        "def_id": "product",
+        "values": {
+          "price": 30,
+          "cost": 14,
+          "supplier": "sup1"
+        }
+      },
+      {
+        "id": "eq-north",
+        "def_id": "equipment",
+        "values": {
+          "condition": 80,
+          "loc": "north"
+        }
+      },
+      {
+        "id": "eq-south",
+        "def_id": "equipment",
+        "values": {
+          "condition": 70,
+          "loc": "south"
+        }
+      },
+      {
+        "id": "batch-n1",
+        "def_id": "batch",
+        "values": {
+          "qty": 40,
+          "product": "widget",
+          "loc": "north"
+        }
+      },
+      {
+        "id": "batch-n2",
+        "def_id": "batch",
+        "values": {
+          "qty": 10,
+          "product": "gadget",
+          "loc": "north"
+        }
+      },
+      {
+        "id": "batch-s1",
+        "def_id": "batch",
+        "values": {
+          "qty": 25,
+          "product": "widget",
+          "loc": "south"
+        }
+      }
+    ],
+    "subsystems": [
+      {
+        "id": "trading",
+        "scenario_id": "trading-week",
+        "requires": [
+          "price_multiplier"
+        ],
+        "outputs": [
+          "cash",
+          "served"
+        ]
+      }
+    ]
+  }
+}

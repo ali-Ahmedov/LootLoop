@@ -432,10 +432,12 @@ fn run_scenario_inner(
     let inputs = merged_inputs(scenario, profiles)?;
     let scheduler_rc =
         std::rc::Rc::new(std::cell::RefCell::new(crate::scheduler::Scheduler::new()));
+    let run_entities = match &options.entities {
+        Some(rc) => crate::variables::shared_entities(rc.borrow().clone()),
+        None => crate::variables::shared_entities(crate::variables::EntityRuntime::default()),
+    };
     let ctx = EvalContext::new(defs.to_vec(), inputs, curves)
-        .with_entities_shared(options.entities.clone().unwrap_or_else(|| {
-            crate::variables::shared_entities(crate::variables::EntityRuntime::default())
-        }))
+        .with_entities_shared(run_entities)
         .with_scheduler(scheduler_rc.clone());
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
@@ -3086,6 +3088,69 @@ mod tests {
             run_scenario(&sources, &with_events, &defs, &[], HashMap::new(), &mut rng).unwrap();
         assert_eq!(alone.samples, interleaved.samples);
         assert!(interleaved.final_state["junk"].as_num().unwrap() > 0.0);
+    }
+
+    #[test]
+    fn repeated_runs_get_fresh_entity_state() {
+        let entities = crate::variables::shared_entities(crate::variables::EntityRuntime::new(
+            [(
+                "machine".to_string(),
+                vec![("rate".to_string(), VarKind::Number, Value::Num(0.0), None)],
+            )]
+            .into_iter()
+            .collect(),
+            HashMap::new(),
+        ));
+        let mut source = chance_source(1.0);
+        source.id = "spawn".to_string();
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "create".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::CreateEntity {
+                entity: "m1".to_string(),
+                def_id: "machine".to_string(),
+                values: HashMap::new(),
+            }],
+        }];
+        let scenario = ScenarioDef {
+            id: "spawn-run".to_string(),
+            name: String::new(),
+            source_id: "spawn".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(1.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: None,
+            track_events: false,
+            invariants: vec![],
+            track_variables: vec![],
+            clock_domain: None,
+            events: vec![],
+        };
+        let results = run_repeated_with_entities(
+            &[source],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            RepeatedRuns {
+                base_seed: 5,
+                runs: 3,
+            },
+            entities.clone(),
+        )
+        .unwrap();
+        assert_eq!(results.len(), 3);
+        assert!(!entities.borrow().contains("m1"));
     }
 
     #[test]
