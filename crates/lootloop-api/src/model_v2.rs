@@ -26,15 +26,14 @@ pub fn parse_project_v2(json: &str) -> Result<ProjectV2> {
     Ok(envelope.project)
 }
 
-fn project_entities(
-    project: &ProjectV2,
-) -> std::collections::HashMap<String, Vec<std::collections::HashMap<String, FormulaValue>>> {
-    lootloop_core::entity_instances_map(&project.entity_defs, &project.entity_instances)
+fn project_entities(project: &ProjectV2) -> lootloop_core::SharedEntities {
+    lootloop_core::shared_entities(lootloop_core::entity_runtime(
+        &project.entity_defs,
+        &project.entity_instances,
+    ))
 }
 
-pub fn project_entity_instances(
-    project: &ProjectV2,
-) -> std::collections::HashMap<String, Vec<std::collections::HashMap<String, FormulaValue>>> {
+pub fn project_entity_instances(project: &ProjectV2) -> lootloop_core::SharedEntities {
     project_entities(project)
 }
 
@@ -118,7 +117,7 @@ fn scenario_report_inner(
     let inputs = merged_inputs(scenario, &project.profiles)?;
     let entities = project_entities(project);
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone())
-        .with_entities(entities.clone());
+        .with_entities_shared(entities.clone());
     let exact = exact_section(project, scenario, &ctx)?;
     let mut rng = SeededRng::new(seed);
     let run_result = match cancel {
@@ -238,7 +237,7 @@ fn scenario_report_multi_inner(
     let inputs = merged_inputs(scenario, &project.profiles)?;
     let entities = project_entities(project);
     let ctx = EvalContext::new(project.variables.clone(), inputs, curves.clone())
-        .with_entities(entities.clone());
+        .with_entities_shared(entities.clone());
     let exact = exact_section(project, scenario, &ctx)?;
     let results = match cancel {
         Some(flag) => lootloop_core::run_repeated_cancellable_with_entities(
@@ -770,7 +769,7 @@ pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
         std::collections::HashMap::new(),
         curves_map(&project.curves).unwrap_or_default(),
     )
-    .with_entities(project_entities(project))
+    .with_entities_shared(project_entities(project))
     .validate();
     levels.insert(
         "FORMULA_VALID".to_string(),
@@ -1027,7 +1026,7 @@ pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
         std::collections::HashMap::new(),
         std::collections::HashMap::new(),
     )
-    .with_entities(project_entities(project))
+    .with_entities_shared(project_entities(project))
     .validate()
     .map_err(|e| CoreError::Validation(e.to_string()))?;
     validate_entities(project)?;

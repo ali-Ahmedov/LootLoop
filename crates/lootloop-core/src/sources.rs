@@ -85,6 +85,25 @@ pub enum Effect {
         variable: String,
         prices: Vec<SellPrice>,
     },
+    SetEntityProperty {
+        entity: String,
+        property: String,
+        value: FormulaOrValue,
+    },
+    AddEntityProperty {
+        entity: String,
+        property: String,
+        value: FormulaOrValue,
+    },
+    CreateEntity {
+        entity: String,
+        def_id: String,
+        #[serde(default)]
+        values: HashMap<String, FormulaOrValue>,
+    },
+    DeleteEntity {
+        entity: String,
+    },
     TriggerSource {
         source: String,
     },
@@ -493,6 +512,10 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 Effect::SellAllItems { prices, .. } => {
                     prices.iter().map(|price| &price.value).collect()
                 }
+                Effect::SetEntityProperty { value, .. }
+                | Effect::AddEntityProperty { value, .. } => vec![value],
+                Effect::CreateEntity { values, .. } => values.values().collect(),
+                Effect::DeleteEntity { .. } => Vec::new(),
                 Effect::TriggerSource { .. } => Vec::new(),
             };
             for field in fields {
@@ -1516,6 +1539,7 @@ fn attempt_inner(
         inventory,
         stream_counters,
         root_seed,
+        entities: ctx.entities_rc(),
     };
     let is_table = matches!(
         source.kind,
@@ -1541,12 +1565,14 @@ fn attempt_inner(
         }
         let state_snapshot = state.clone();
         let inventory_snapshot = run.inventory.clone();
+        let entities_snapshot = run.entities.borrow().clone();
         let grants_len = grants.len();
         for effect in &outcome.effects {
             if let Err(error) = apply_effect(effect, entry_id, &mut run, state, &roll, &mut grants)
             {
                 *state = state_snapshot;
                 *run.inventory = inventory_snapshot;
+                *run.entities.borrow_mut() = entities_snapshot;
                 grants.truncate(grants_len);
                 return Err(error);
             }
@@ -1569,6 +1595,7 @@ pub(crate) struct AttemptRun<'a> {
     pub(crate) inventory: &'a mut std::collections::BTreeMap<String, f64>,
     pub(crate) stream_counters: &'a mut HashMap<String, u64>,
     pub(crate) root_seed: u64,
+    pub(crate) entities: crate::variables::SharedEntities,
 }
 
 fn resolve_grant_quantity(
@@ -1751,6 +1778,140 @@ pub(crate) fn apply_effect(
             state.insert(variable.clone(), Value::Num(next));
             Ok(())
         }
+        Effect::SetEntityProperty {
+            entity,
+            property,
+            value,
+        } => {
+            let new_value = match value {
+                FormulaOrValue::Literal(v) => {
+                    if !v.is_finite() {
+                        return Err(validation(
+                            source_id,
+                            format!("literal value {v} is not finite"),
+                        ));
+                    }
+                    Value::Num(*v)
+                }
+                FormulaOrValue::Formula(text) => ctx
+                    .eval_dynamic(text, state, roll)
+                    .map_err(|e| validation(source_id, e.to_string()))?,
+            };
+            let mut runtime = run.entities.borrow_mut();
+            let def_id = runtime
+                .instances
+                .iter()
+                .find(|(_, list)| list.iter().any(|(id, _)| id == entity))
+                .map(|(def_id, _)| def_id.clone());
+            let Some(def_id) = def_id else {
+                return Err(validation(
+                    source_id,
+                    format!("unknown entity instance {entity}"),
+                ));
+            };
+            let expected_kind = runtime.defs.get(&def_id).and_then(|properties| {
+                properties
+                    .iter()
+                    .find(|(id, _, _)| id == property)
+                    .map(|(_, kind, _)| *kind)
+            });
+            let Some((_, values)) = runtime.find_mut(entity) else {
+                return Err(validation(
+                    source_id,
+                    format!("unknown entity instance {entity}"),
+                ));
+            };
+            if !values.contains_key(property) {
+                return Err(validation(
+                    source_id,
+                    format!("entity {entity} has no property {property}"),
+                ));
+            }
+            if let Some(kind) = expected_kind
+                && !kind.matches(&new_value)
+            {
+                return Err(validation(
+                    source_id,
+                    format!(
+                        "entity {entity} property {property} expects {} but got {}",
+                        kind.type_name(),
+                        new_value.type_name()
+                    ),
+                ));
+            }
+            values.insert(property.clone(), new_value);
+            Ok(())
+        }
+        Effect::AddEntityProperty {
+            entity,
+            property,
+            value,
+        } => {
+            let operand = eval_num(ctx, state, roll, source_id, value)?;
+            let mut runtime = run.entities.borrow_mut();
+            let Some((_, values)) = runtime.find_mut(entity) else {
+                return Err(validation(
+                    source_id,
+                    format!("unknown entity instance {entity}"),
+                ));
+            };
+            let current = values
+                .get(property)
+                .and_then(|v| v.as_num())
+                .ok_or_else(|| {
+                    validation(
+                        source_id,
+                        format!("entity {entity} property {property} has no numeric value"),
+                    )
+                })?;
+            let next = current + operand;
+            if !next.is_finite() {
+                return Err(validation(
+                    source_id,
+                    format!("entity {entity} property {property} result is not finite"),
+                ));
+            }
+            values.insert(property.clone(), Value::Num(next));
+            Ok(())
+        }
+        Effect::CreateEntity {
+            entity,
+            def_id,
+            values: field_values,
+        } => {
+            let mut evaluated: HashMap<String, Value> = HashMap::new();
+            for (key, field) in field_values {
+                let value = match field {
+                    FormulaOrValue::Literal(v) => {
+                        if !v.is_finite() {
+                            return Err(validation(
+                                source_id,
+                                format!("literal value {v} is not finite"),
+                            ));
+                        }
+                        Value::Num(*v)
+                    }
+                    FormulaOrValue::Formula(text) => ctx
+                        .eval_dynamic(text, state, roll)
+                        .map_err(|e| validation(source_id, e.to_string()))?,
+                };
+                evaluated.insert(key.clone(), value);
+            }
+            run.entities
+                .borrow_mut()
+                .create(entity, def_id, evaluated)
+                .map_err(|e| validation(source_id, e.to_string()))
+        }
+        Effect::DeleteEntity { entity } => {
+            if run.entities.borrow_mut().delete(entity) {
+                Ok(())
+            } else {
+                Err(validation(
+                    source_id,
+                    format!("unknown entity instance {entity}"),
+                ))
+            }
+        }
         Effect::TriggerSource { source: target } => {
             let nested = attempt_inner(
                 run.sources,
@@ -1921,6 +2082,78 @@ mod tests {
         assert!(alone.contains(&true) && alone.contains(&false));
         streamed.outcomes.clear();
         plain.outcomes.clear();
+    }
+
+    #[test]
+    fn failing_outcome_rolls_back_entity_mutations() {
+        let mut source = xp_sources()[0].clone();
+        source.probability = Some(FormulaOrValue::literal(1.0));
+        source.outcomes = vec![OutcomeDef {
+            id: "boom".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![
+                Effect::AddEntityProperty {
+                    entity: "c1".to_string(),
+                    property: "spending".to_string(),
+                    value: FormulaOrValue::literal(50.0),
+                },
+                Effect::SellItem {
+                    item: "gem".to_string(),
+                    quantity: GrantQuantity::amount(FormulaOrValue::literal(1.0)),
+                    variable: "xp".to_string(),
+                    value: FormulaOrValue::literal(10.0),
+                },
+            ],
+        }];
+        let sources = vec![source];
+        let runtime = crate::variables::EntityRuntime::new(
+            [(
+                "customer".to_string(),
+                vec![("spending".to_string(), VarKind::Number, Value::Num(0.0))],
+            )]
+            .into_iter()
+            .collect(),
+            [(
+                "customer".to_string(),
+                vec![(
+                    "c1".to_string(),
+                    HashMap::from([("spending".to_string(), Value::Num(10.0))]),
+                )],
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let entities = crate::variables::shared_entities(runtime);
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(0.0),
+        )])
+        .with_entities_shared(entities.clone());
+        let mut state = num_state(&[("xp", 0.0)]);
+        let mut rng = SeededRng::new(42);
+        let result = attempt_source(
+            &sources,
+            "slime",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut std::collections::BTreeMap::new(),
+            &mut HashMap::new(),
+            42,
+        );
+        assert!(result.is_err());
+        let runtime = entities.borrow();
+        let c1 = runtime.instances["customer"]
+            .iter()
+            .find(|(id, _)| id == "c1")
+            .unwrap();
+        assert_eq!(c1.1["spending"], Value::Num(10.0));
     }
 
     #[test]

@@ -259,12 +259,103 @@ pub fn is_valid_identifier(name: &str) -> bool {
     !RESERVED_NAMES.contains(&name)
 }
 
+pub type EntityPropertyRuntime = Vec<(String, VarKind, Value)>;
+pub type EntityInstanceValues = HashMap<String, Value>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EntityRuntime {
+    pub defs: HashMap<String, EntityPropertyRuntime>,
+    pub instances: HashMap<String, Vec<(String, EntityInstanceValues)>>,
+}
+
+impl EntityRuntime {
+    pub fn new(
+        defs: HashMap<String, EntityPropertyRuntime>,
+        instances: HashMap<String, Vec<(String, EntityInstanceValues)>>,
+    ) -> Self {
+        Self { defs, instances }
+    }
+
+    pub fn contains(&self, instance_id: &str) -> bool {
+        self.instances
+            .values()
+            .any(|list| list.iter().any(|(id, _)| id == instance_id))
+    }
+
+    pub fn find_mut(&mut self, instance_id: &str) -> Option<(&str, &mut EntityInstanceValues)> {
+        for (def_id, list) in self.instances.iter_mut() {
+            if let Some((_, values)) = list.iter_mut().find(|(id, _)| id == instance_id) {
+                return Some((def_id.as_str(), values));
+            }
+        }
+        None
+    }
+
+    pub fn create(
+        &mut self,
+        instance_id: &str,
+        def_id: &str,
+        values: EntityInstanceValues,
+    ) -> FormulaResult<()> {
+        let Some(properties) = self.defs.get(def_id).cloned() else {
+            return Err(FormulaError::UnknownName(format!(
+                "entity def {def_id} (referenced by create {instance_id})"
+            )));
+        };
+        if self.contains(instance_id) {
+            return Err(FormulaError::TypeMismatch {
+                expected: "unique entity instance id".to_string(),
+                found: instance_id.to_string(),
+            });
+        }
+        let mut filled: EntityInstanceValues = properties
+            .iter()
+            .map(|(id, _, default)| (id.clone(), default.clone()))
+            .collect();
+        for (key, value) in values {
+            let Some((_, kind, _)) = properties.iter().find(|(id, _, _)| id == &key) else {
+                return Err(FormulaError::UnknownName(format!(
+                    "{key} (unknown property on entity def {def_id})"
+                )));
+            };
+            if !kind.matches(&value) {
+                return Err(FormulaError::TypeMismatch {
+                    expected: format!("{} property {key}", kind.type_name()),
+                    found: value.type_name().to_string(),
+                });
+            }
+            filled.insert(key, value);
+        }
+        self.instances
+            .entry(def_id.to_string())
+            .or_default()
+            .push((instance_id.to_string(), filled));
+        Ok(())
+    }
+
+    pub fn delete(&mut self, instance_id: &str) -> bool {
+        for list in self.instances.values_mut() {
+            if let Some(position) = list.iter().position(|(id, _)| id == instance_id) {
+                list.remove(position);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub type SharedEntities = std::rc::Rc<std::cell::RefCell<EntityRuntime>>;
+
+pub fn shared_entities(runtime: EntityRuntime) -> SharedEntities {
+    std::rc::Rc::new(std::cell::RefCell::new(runtime))
+}
+
 pub struct EvalContext {
     defs: HashMap<String, VariableDef>,
     values: HashMap<String, Value>,
     curves: HashMap<String, Curve>,
     duplicate_id: Option<String>,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: SharedEntities,
 }
 
 fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()> {
@@ -322,24 +413,35 @@ impl EvalContext {
             values,
             curves,
             duplicate_id,
-            entities: HashMap::new(),
+            entities: shared_entities(EntityRuntime::default()),
         }
     }
 
-    pub fn with_entities(mut self, entities: HashMap<String, Vec<HashMap<String, Value>>>) -> Self {
+    pub fn with_entities(mut self, runtime: EntityRuntime) -> Self {
+        self.entities = shared_entities(runtime);
+        self
+    }
+
+    pub fn with_entities_shared(mut self, entities: SharedEntities) -> Self {
         self.entities = entities;
         self
     }
 
+    pub fn entities_rc(&self) -> SharedEntities {
+        self.entities.clone()
+    }
+
     fn compute_aggregate(&self, spec: &AggregateSpec) -> FormulaResult<Value> {
-        let instances = self.entities.get(&spec.entity).ok_or_else(|| {
+        let runtime = self.entities.borrow();
+        let instances = runtime.instances.get(&spec.entity).ok_or_else(|| {
             FormulaError::UnknownName(format!(
                 "entity collection {} (no instances supplied)",
                 spec.entity
             ))
         })?;
-        let selected: Vec<&HashMap<String, Value>> = instances
+        let selected: Vec<&EntityInstanceValues> = instances
             .iter()
+            .map(|(_, values)| values)
             .filter(|instance| match &spec.filter_property {
                 None => true,
                 Some(prop) => instance.get(prop) == Some(&Value::Bool(true)),
@@ -575,6 +677,19 @@ impl EvalContext {
                                 texts.push(text.clone());
                             }
                         }
+                        Effect::SetEntityProperty { value, .. }
+                        | Effect::AddEntityProperty { value, .. } => {
+                            if let FormulaOrValue::Formula(text) = value {
+                                texts.push(text.clone());
+                            }
+                        }
+                        Effect::CreateEntity { values, .. } => {
+                            for field in values.values() {
+                                if let FormulaOrValue::Formula(text) = field {
+                                    texts.push(text.clone());
+                                }
+                            }
+                        }
                         Effect::SellAllItems { prices, .. } => {
                             for price in prices {
                                 if let FormulaOrValue::Formula(text) = &price.value {
@@ -582,6 +697,7 @@ impl EvalContext {
                                 }
                             }
                         }
+                        Effect::DeleteEntity { .. } => {}
                         Effect::TriggerSource { .. } => {}
                     }
                 }
@@ -1061,25 +1177,28 @@ mod tests {
             op: AggregateOp::Avg,
             filter_property: Some("active".to_string()),
         });
-        let entities: HashMap<String, Vec<HashMap<String, Value>>> = [(
-            "customer".to_string(),
-            vec![
+        let inst = |id: &str, spending: f64, active: bool| {
+            (
+                id.to_string(),
                 HashMap::from([
-                    ("spending".to_string(), Value::Num(10.0)),
-                    ("active".to_string(), Value::Bool(true)),
+                    ("spending".to_string(), Value::Num(spending)),
+                    ("active".to_string(), Value::Bool(active)),
                 ]),
-                HashMap::from([
-                    ("spending".to_string(), Value::Num(20.0)),
-                    ("active".to_string(), Value::Bool(true)),
-                ]),
-                HashMap::from([
-                    ("spending".to_string(), Value::Num(99.0)),
-                    ("active".to_string(), Value::Bool(false)),
-                ]),
-            ],
-        )]
-        .into_iter()
-        .collect();
+            )
+        };
+        let entities = EntityRuntime::new(
+            HashMap::new(),
+            [(
+                "customer".to_string(),
+                vec![
+                    inst("c1", 10.0, true),
+                    inst("c2", 20.0, true),
+                    inst("c3", 99.0, false),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+        );
         let c = ctx(vec![total, active, avg], &[]).with_entities(entities);
         assert!(c.validate().is_ok());
         assert_eq!(c.resolve("total_spending").unwrap(), Value::Num(129.0));

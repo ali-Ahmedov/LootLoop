@@ -135,13 +135,26 @@ pub struct ProjectV2 {
 
 pub const SCHEMA_VERSION_V2: u32 = 2;
 
-pub fn entity_instances_map(
+pub fn entity_runtime(
     defs: &[EntityDef],
     instances: &[EntityInstanceDef],
-) -> HashMap<String, Vec<HashMap<String, Value>>> {
-    let mut map: HashMap<String, Vec<HashMap<String, Value>>> = HashMap::new();
+) -> crate::variables::EntityRuntime {
+    let mut runtime_defs: HashMap<String, crate::variables::EntityPropertyRuntime> = HashMap::new();
     for def in defs {
-        map.insert(def.id.clone(), Vec::new());
+        runtime_defs.insert(
+            def.id.clone(),
+            def.properties
+                .iter()
+                .map(|prop| (prop.id.clone(), prop.kind, prop.default.clone()))
+                .collect(),
+        );
+    }
+    let mut runtime_instances: HashMap<
+        String,
+        Vec<(String, crate::variables::EntityInstanceValues)>,
+    > = HashMap::new();
+    for def in defs {
+        runtime_instances.insert(def.id.clone(), Vec::new());
     }
     for instance in instances {
         let Some(def) = defs.iter().find(|d| d.id == instance.def_id) else {
@@ -155,9 +168,12 @@ pub fn entity_instances_map(
         for (key, value) in &instance.values {
             values.insert(key.clone(), value.clone());
         }
-        map.entry(instance.def_id.clone()).or_default().push(values);
+        runtime_instances
+            .entry(instance.def_id.clone())
+            .or_default()
+            .push((instance.id.clone(), values));
     }
-    map
+    crate::variables::EntityRuntime::new(runtime_defs, runtime_instances)
 }
 
 pub fn evaluate_item_property(

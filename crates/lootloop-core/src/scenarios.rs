@@ -206,7 +206,7 @@ pub fn run_scenario_with_entities(
     defs: &[VariableDef],
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
     rng: &mut SeededRng,
 ) -> Result<RunResult> {
     run_scenario_inner(
@@ -235,7 +235,7 @@ pub fn run_scenario_cancellable_with_entities(
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
     cancel: &std::sync::atomic::AtomicBool,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
 ) -> Result<RunResult> {
     run_scenario_inner(
         sources,
@@ -263,7 +263,7 @@ pub fn run_scenario_cancellable_partial_with_entities(
     curves: HashMap<String, crate::formula::Curve>,
     rng: &mut SeededRng,
     cancel: &std::sync::atomic::AtomicBool,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
 ) -> Result<RunResult> {
     run_scenario_inner(
         sources,
@@ -314,7 +314,7 @@ struct RunInnerOptions<'a> {
     initial_state: Option<HashMap<String, Value>>,
     initial_inventory: Option<std::collections::BTreeMap<String, f64>>,
     cancel_partial: bool,
-    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
+    entities: Option<crate::variables::SharedEntities>,
 }
 
 fn run_scenario_inner(
@@ -382,8 +382,11 @@ fn run_scenario_inner(
         });
     }
     let inputs = merged_inputs(scenario, profiles)?;
-    let ctx = EvalContext::new(defs.to_vec(), inputs, curves)
-        .with_entities(options.entities.clone().unwrap_or_default());
+    let ctx = EvalContext::new(defs.to_vec(), inputs, curves).with_entities_shared(
+        options.entities.clone().unwrap_or_else(|| {
+            crate::variables::shared_entities(crate::variables::EntityRuntime::default())
+        }),
+    );
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
     crate::sources::validate_sources(sources)
@@ -658,6 +661,7 @@ fn run_scenario_inner(
                 inventory: &mut inventory,
                 stream_counters: &mut stream_counters,
                 root_seed,
+                entities: ctx.entities_rc(),
             };
             let mut update_grants: Vec<(String, f64)> = Vec::new();
             for def in defs {
@@ -795,7 +799,7 @@ pub fn run_repeated_with_entities(
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
     params: RepeatedRuns,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
 ) -> Result<Vec<RunResult>> {
     run_repeated_inner(
         sources,
@@ -818,7 +822,7 @@ pub fn run_repeated_cancellable_with_entities(
     curves: HashMap<String, crate::formula::Curve>,
     params: RepeatedRuns,
     cancel: &std::sync::atomic::AtomicBool,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
 ) -> Result<Vec<RunResult>> {
     run_repeated_inner(
         sources,
@@ -862,7 +866,7 @@ fn run_repeated_inner(
     curves: HashMap<String, crate::formula::Curve>,
     params: RepeatedRuns,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
+    entities: Option<crate::variables::SharedEntities>,
 ) -> Result<Vec<RunResult>> {
     let RepeatedRuns { base_seed, runs } = params;
     if runs == 0 {
@@ -920,7 +924,7 @@ fn run_activity_sequence_inner(
     defs: &[VariableDef],
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
-    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
+    entities: Option<crate::variables::SharedEntities>,
     rng: &mut SeededRng,
 ) -> Result<Vec<RunResult>> {
     if steps.is_empty() {
@@ -1003,7 +1007,7 @@ pub fn run_sweep_with_entities(
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
     spec: &SweepSpec,
-    entities: HashMap<String, Vec<HashMap<String, Value>>>,
+    entities: crate::variables::SharedEntities,
 ) -> Result<Vec<SweepRow>> {
     run_sweep_inner(
         sources,
@@ -1023,7 +1027,7 @@ fn run_sweep_inner(
     profiles: &[ProfileDef],
     curves: HashMap<String, crate::formula::Curve>,
     spec: &SweepSpec,
-    entities: Option<HashMap<String, Vec<HashMap<String, Value>>>>,
+    entities: Option<crate::variables::SharedEntities>,
 ) -> Result<Vec<SweepRow>> {
     match defs.iter().find(|d| d.id == spec.variable) {
         Some(def) if def.role == VarRole::Input => {}
@@ -2226,6 +2230,116 @@ mod tests {
         )
         .unwrap();
         assert!(result.trace.is_empty());
+    }
+
+    #[test]
+    fn entity_mutation_create_delete_flow_through_aggregates() {
+        let mut total = VariableDef::derived("total_spending", VarKind::Number, "0");
+        total.formula = None;
+        total.aggregate = Some(crate::variables::AggregateSpec {
+            entity: "customer".to_string(),
+            property: "spending".to_string(),
+            op: crate::variables::AggregateOp::Sum,
+            filter_property: None,
+        });
+        let mut count = VariableDef::derived("customer_count", VarKind::Number, "0");
+        count.formula = None;
+        count.aggregate = Some(crate::variables::AggregateSpec {
+            entity: "customer".to_string(),
+            property: String::new(),
+            op: crate::variables::AggregateOp::Count,
+            filter_property: None,
+        });
+        let defs = vec![total, count];
+        let runtime = crate::variables::EntityRuntime::new(
+            [(
+                "customer".to_string(),
+                vec![
+                    ("spending".to_string(), VarKind::Number, Value::Num(0.0)),
+                    ("active".to_string(), VarKind::Bool, Value::Bool(true)),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+            [(
+                "customer".to_string(),
+                vec![
+                    (
+                        "c1".to_string(),
+                        HashMap::from([("spending".to_string(), Value::Num(10.0))]),
+                    ),
+                    (
+                        "c2".to_string(),
+                        HashMap::from([("spending".to_string(), Value::Num(20.0))]),
+                    ),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let entities = crate::variables::shared_entities(runtime);
+        let mut source = chance_source(1.0);
+        source.id = "act".to_string();
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "mutate".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![
+                Effect::AddEntityProperty {
+                    entity: "c1".to_string(),
+                    property: "spending".to_string(),
+                    value: FormulaOrValue::literal(5.0),
+                },
+                Effect::CreateEntity {
+                    entity: "c3".to_string(),
+                    def_id: "customer".to_string(),
+                    values: HashMap::from([("spending".to_string(), FormulaOrValue::literal(7.0))]),
+                },
+                Effect::DeleteEntity {
+                    entity: "c2".to_string(),
+                },
+            ],
+        }];
+        let scenario = ScenarioDef {
+            id: "entities-run".to_string(),
+            name: String::new(),
+            source_id: "act".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("total_spending".to_string()),
+            attempts: Some(FormulaOrValue::literal(1.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: None,
+            events: vec![],
+            track_events: false,
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario_with_entities(
+            &[source],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            entities.clone(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.samples, vec![22.0]);
+        let runtime = entities.borrow();
+        assert!(!runtime.contains("c2"));
+        assert!(runtime.contains("c3"));
+        let c1 = runtime.instances["customer"]
+            .iter()
+            .find(|(id, _)| id == "c1")
+            .unwrap();
+        assert_eq!(c1.1["spending"], Value::Num(15.0));
     }
 
     #[test]

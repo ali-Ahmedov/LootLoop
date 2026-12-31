@@ -190,9 +190,14 @@ def defaults). A derived variable may replace `formula` with
 `aggregate: {entity, property, op: sum|avg|min|max|count,
 filter_property?}`: the aggregate computes over instances of that
 def (optionally only those whose boolean filter property is true)
-and is then usable in any formula. Instances are static per run in
-this version (no per-instance mutation effects yet); validation
-checks defs, instances, property kinds, and aggregate references.
+and is then usable in any formula. Instances are mutable during a run via effects (all transactional
+with outcomes): `set_entity_property` / `add_entity_property`
+{entity (instance id), property, value}, `create_entity`
+{entity (new id), def_id, values} (deterministic; duplicate id or
+unknown def/property is an error), and `delete_entity` {entity}
+(access afterwards errors). Aggregates always read current
+instance state. Validation checks defs, instances, property
+kinds, and aggregate references.
 
 ## subsystems (contracts)
 

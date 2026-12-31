@@ -287,6 +287,30 @@
         },
         {
           "properties": {
+            "type": { "const": "set_entity_property" }
+          },
+          "required": ["entity", "property", "value"]
+        },
+        {
+          "properties": {
+            "type": { "const": "add_entity_property" }
+          },
+          "required": ["entity", "property", "value"]
+        },
+        {
+          "properties": {
+            "type": { "const": "create_entity" }
+          },
+          "required": ["entity", "def_id"]
+        },
+        {
+          "properties": {
+            "type": { "const": "delete_entity" }
+          },
+          "required": ["entity"]
+        },
+        {
+          "properties": {
             "type": { "const": "trigger_source" }
           },
           "required": ["source"]
@@ -303,6 +327,10 @@
             "consume_item",
             "sell_item",
             "sell_all_items",
+            "set_entity_property",
+            "add_entity_property",
+            "create_entity",
+            "delete_entity",
             "trigger_source"
           ]
         },
@@ -322,7 +350,14 @@
             }
           ]
         },
-        "source": { "type": "string" }
+        "source": { "type": "string" },
+        "entity": { "type": "string" },
+        "property": { "type": "string" },
+        "def_id": { "type": "string" },
+        "values": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/formulaOrValue" }
+        }
       }
     },
     "profile": {

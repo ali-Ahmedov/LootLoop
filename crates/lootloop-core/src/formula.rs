@@ -991,6 +991,8 @@ mod tests {
         near("atan2(1, 1)", std::f64::consts::FRAC_PI_4);
         near("sin(asin(0.5))", 0.5);
         near("log10(1000)", 3.0);
+        near("if(true, 1, missing)", 1.0);
+        near("if(false, missing, 2)", 2.0);
     }
 
     #[test]
