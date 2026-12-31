@@ -430,11 +430,13 @@ fn run_scenario_inner(
         });
     }
     let inputs = merged_inputs(scenario, profiles)?;
-    let ctx = EvalContext::new(defs.to_vec(), inputs, curves).with_entities_shared(
-        options.entities.clone().unwrap_or_else(|| {
+    let scheduler_rc =
+        std::rc::Rc::new(std::cell::RefCell::new(crate::scheduler::Scheduler::new()));
+    let ctx = EvalContext::new(defs.to_vec(), inputs, curves)
+        .with_entities_shared(options.entities.clone().unwrap_or_else(|| {
             crate::variables::shared_entities(crate::variables::EntityRuntime::default())
-        }),
-    );
+        }))
+        .with_scheduler(scheduler_rc.clone());
     ctx.validate()
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
     crate::sources::validate_sources(sources)
@@ -557,7 +559,7 @@ fn run_scenario_inner(
         }
         None => 1.0,
     };
-    let mut scheduler = crate::scheduler::Scheduler::new();
+    let scheduler = &scheduler_rc;
     let mut event_defs: HashMap<String, (Option<f64>, Option<u64>)> = HashMap::new();
     let mut seen_event_ids: Vec<&str> = Vec::new();
     for event in &scenario.events {
@@ -591,6 +593,7 @@ fn run_scenario_inner(
             None => None,
         };
         scheduler
+            .borrow_mut()
             .schedule(at, &event.id, &event.source_id)
             .map_err(|e| validation(&scenario.id, e.to_string()))?;
         event_defs.insert(event.id.clone(), (every, event.max_fires));
@@ -653,7 +656,9 @@ fn run_scenario_inner(
         }
 
         let mut fires_this_tick: u64 = 0;
-        while let Some(event) = scheduler.pop_due(current_time) {
+        loop {
+            let next_event = scheduler.borrow_mut().pop_due(current_time);
+            let Some(event) = next_event else { break };
             fires_this_tick += 1;
             if fires_this_tick > 1000 {
                 return Err(validation(
@@ -694,6 +699,7 @@ fn run_scenario_inner(
                 && max_fires.is_none_or(|max| *fires < max)
             {
                 scheduler
+                    .borrow_mut()
                     .schedule(event.time + step, &event.id, &event.source_id)
                     .map_err(|e| validation(&scenario.id, e.to_string()))?;
             }
@@ -759,6 +765,7 @@ fn run_scenario_inner(
                 stream_counters: &mut stream_counters,
                 root_seed,
                 entities: ctx.entities_rc(),
+                scheduler: ctx.scheduler_rc(),
             };
             let mut update_grants: Vec<(String, f64)> = Vec::new();
             for def in defs {
@@ -2836,6 +2843,172 @@ mod tests {
         assert_eq!(plain.attempts_done, with_extra.attempts_done);
         assert_eq!(plain.grants_total, with_extra.grants_total);
         assert_eq!(plain.final_state, with_extra.final_state);
+    }
+
+    #[test]
+    fn cancel_event_effect_prevents_scheduled_firing() {
+        let mut bonus = chance_source(1.0);
+        bonus.id = "bonus".to_string();
+        bonus.outcomes = vec![crate::sources::OutcomeDef {
+            id: "pay".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "bonus_total".to_string(),
+                value: FormulaOrValue::literal(10.0),
+            }],
+        }];
+        let mut main = chance_source(1.0);
+        main.id = "main".to_string();
+        main.outcomes = vec![crate::sources::OutcomeDef {
+            id: "cancel".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::CancelEvent {
+                id: "bonus-ev".to_string(),
+            }],
+        }];
+        let defs = vec![VariableDef::state(
+            "bonus_total",
+            VarKind::Number,
+            Value::Num(0.0),
+        )];
+        let scenario = ScenarioDef {
+            id: "cancelling".to_string(),
+            name: String::new(),
+            source_id: "main".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(3.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: Some(FormulaOrValue::literal(1.0)),
+            track_events: false,
+            invariants: vec![],
+            track_variables: vec![],
+            clock_domain: None,
+            events: vec![ScheduledEventDef {
+                id: "bonus-ev".to_string(),
+                at: FormulaOrValue::literal(2.0),
+                source_id: "bonus".to_string(),
+                every: None,
+                max_fires: None,
+                domain: None,
+            }],
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[main, bonus],
+            &scenario,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.final_state["bonus_total"].as_num().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn streamed_source_isolated_from_unrelated_event_rolls() {
+        let mut streamed = chance_source(0.5);
+        streamed.id = "streamed".to_string();
+        streamed.stream = Some("alpha".to_string());
+        streamed.outcomes = vec![crate::sources::OutcomeDef {
+            id: "hit".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "hits".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            }],
+        }];
+        let mut plain = chance_source(0.5);
+        plain.id = "plain".to_string();
+        plain.outcomes = vec![crate::sources::OutcomeDef {
+            id: "noise".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Add {
+                variable: "junk".to_string(),
+                value: FormulaOrValue::literal(1.0),
+            }],
+        }];
+        let defs = vec![
+            VariableDef::state("hits", VarKind::Number, Value::Num(0.0)),
+            VariableDef::state("junk", VarKind::Number, Value::Num(0.0)),
+        ];
+        let base = ScenarioDef {
+            id: "isolated".to_string(),
+            name: String::new(),
+            source_id: "streamed".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: Some("hits".to_string()),
+            attempts: Some(FormulaOrValue::literal(20.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: Some(FormulaOrValue::literal(1.0)),
+            track_events: false,
+            invariants: vec![],
+            track_variables: vec![],
+            clock_domain: None,
+            events: vec![],
+        };
+        let mut rng = SeededRng::new(7);
+        let alone = run_scenario(
+            &[streamed.clone(), plain.clone()],
+            &base,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        let with_events = ScenarioDef {
+            events: vec![ScheduledEventDef {
+                id: "noise-ev".to_string(),
+                at: FormulaOrValue::literal(0.0),
+                source_id: "plain".to_string(),
+                every: Some(FormulaOrValue::literal(1.0)),
+                max_fires: None,
+                domain: None,
+            }],
+            ..base.clone()
+        };
+        let mut rng = SeededRng::new(7);
+        let interleaved = run_scenario(
+            &[streamed, plain],
+            &with_events,
+            &defs,
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(alone.samples, interleaved.samples);
+        assert!(interleaved.final_state["junk"].as_num().unwrap() > 0.0);
     }
 
     #[test]

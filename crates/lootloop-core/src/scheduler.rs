@@ -30,7 +30,7 @@ impl Ord for TimeKey {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Scheduler {
     queue: BinaryHeap<Reverse<(TimeKey, u64, String, String)>>,
     cancelled: HashSet<String>,
@@ -167,6 +167,21 @@ mod tests {
                 }
                 previous = Some((event.time, event.seq));
             }
+        }
+    }
+
+    #[test]
+    fn recurring_ties_keep_fifo_order_across_ticks() {
+        let mut s = Scheduler::new();
+        s.schedule(1.0, "first", "src").unwrap();
+        s.schedule(1.0, "second", "src").unwrap();
+        for tick in 0..3 {
+            let a = s.pop_due(1.0 + tick as f64 * 2.0).unwrap();
+            let b = s.pop_due(1.0 + tick as f64 * 2.0).unwrap();
+            assert_eq!(a.id, "first");
+            assert_eq!(b.id, "second");
+            s.schedule(a.time + 2.0, "first", "src").unwrap();
+            s.schedule(b.time + 2.0, "second", "src").unwrap();
         }
     }
 

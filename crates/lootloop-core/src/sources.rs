@@ -111,6 +111,9 @@ pub enum Effect {
         to: String,
         amount: FormulaOrValue,
     },
+    CancelEvent {
+        id: String,
+    },
     TriggerSource {
         source: String,
     },
@@ -555,7 +558,7 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 Effect::SetEntityProperty { value, .. }
                 | Effect::AddEntityProperty { value, .. } => vec![value],
                 Effect::CreateEntity { values, .. } => values.values().collect(),
-                Effect::DeleteEntity { .. } => Vec::new(),
+                Effect::DeleteEntity { .. } | Effect::CancelEvent { .. } => Vec::new(),
                 Effect::Transfer { amount, .. } => vec![amount],
                 Effect::TriggerSource { .. } => Vec::new(),
             };
@@ -1671,6 +1674,7 @@ fn attempt_inner(
         stream_counters,
         root_seed,
         entities: ctx.entities_rc(),
+        scheduler: ctx.scheduler_rc(),
     };
     let is_table = matches!(
         source.kind,
@@ -1697,6 +1701,10 @@ fn attempt_inner(
         let state_snapshot = state.clone();
         let inventory_snapshot = run.inventory.clone();
         let entities_snapshot = run.entities.borrow().clone();
+        let scheduler_snapshot = run
+            .scheduler
+            .as_ref()
+            .map(|scheduler| scheduler.borrow().clone());
         let grants_len = grants.len();
         for effect in &outcome.effects {
             if let Err(error) = apply_effect(effect, entry_id, &mut run, state, &roll, &mut grants)
@@ -1704,6 +1712,9 @@ fn attempt_inner(
                 *state = state_snapshot;
                 *run.inventory = inventory_snapshot;
                 *run.entities.borrow_mut() = entities_snapshot;
+                if let (Some(scheduler), Some(snapshot)) = (&run.scheduler, &scheduler_snapshot) {
+                    *scheduler.borrow_mut() = snapshot.clone();
+                }
                 grants.truncate(grants_len);
                 return Err(error);
             }
@@ -1727,6 +1738,7 @@ pub(crate) struct AttemptRun<'a> {
     pub(crate) stream_counters: &'a mut HashMap<String, u64>,
     pub(crate) root_seed: u64,
     pub(crate) entities: crate::variables::SharedEntities,
+    pub(crate) scheduler: Option<std::rc::Rc<std::cell::RefCell<crate::scheduler::Scheduler>>>,
 }
 
 fn resolve_grant_quantity(
@@ -2106,6 +2118,16 @@ pub(crate) fn apply_effect(
             state.insert(to.clone(), Value::Num(next_to));
             Ok(())
         }
+        Effect::CancelEvent { id } => match &run.scheduler {
+            Some(scheduler) => {
+                scheduler.borrow_mut().cancel(id);
+                Ok(())
+            }
+            None => Err(validation(
+                source_id,
+                "cancel_event used outside a scheduled scenario run".to_string(),
+            )),
+        },
         Effect::TriggerSource { source: target } => {
             let nested = attempt_inner(
                 run.sources,
@@ -2353,6 +2375,90 @@ mod tests {
             .find(|(id, _)| id == "c1")
             .unwrap();
         assert_eq!(c1.1["spending"], Value::Num(10.0));
+    }
+
+    #[test]
+    fn nested_trigger_failure_rolls_back_all_levels() {
+        let make = |id: &str, effects: Vec<Effect>| SourceDef {
+            id: id.to_string(),
+            name: String::new(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(1.0)),
+            outcomes: vec![OutcomeDef {
+                id: format!("{id}-outcome"),
+                enabled: true,
+                condition: Some("success".to_string()),
+                item_id: None,
+                weight: None,
+                probability: None,
+                quantity: None,
+                effects,
+            }],
+            ..SourceDef::default()
+        };
+        let sources = vec![
+            make(
+                "a",
+                vec![
+                    Effect::Add {
+                        variable: "xp".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    },
+                    Effect::TriggerSource {
+                        source: "b".to_string(),
+                    },
+                ],
+            ),
+            make(
+                "b",
+                vec![
+                    Effect::GrantItem {
+                        item: "gem".to_string(),
+                        quantity: GrantQuantity::amount(FormulaOrValue::literal(3.0)),
+                    },
+                    Effect::TriggerSource {
+                        source: "c".to_string(),
+                    },
+                ],
+            ),
+            make(
+                "c",
+                vec![
+                    Effect::Add {
+                        variable: "xp".to_string(),
+                        value: FormulaOrValue::literal(100.0),
+                    },
+                    Effect::SellItem {
+                        item: "gem".to_string(),
+                        quantity: GrantQuantity::amount(FormulaOrValue::literal(99.0)),
+                        variable: "xp".to_string(),
+                        value: FormulaOrValue::literal(1.0),
+                    },
+                ],
+            ),
+        ];
+        let ctx = ctx_with(vec![VariableDef::state(
+            "xp",
+            VarKind::Number,
+            Value::Num(7.0),
+        )]);
+        let mut state = num_state(&[("xp", 7.0)]);
+        let mut rng = SeededRng::new(3);
+        let mut inventory = std::collections::BTreeMap::new();
+        let mut counters: HashMap<String, u64> = HashMap::new();
+        let result = attempt_source(
+            &sources,
+            "a",
+            &ctx,
+            &mut state,
+            &mut rng,
+            &mut inventory,
+            &mut counters,
+            3,
+        );
+        assert!(result.is_err());
+        assert_eq!(state["xp"].as_num().unwrap(), 7.0);
+        assert!(inventory.is_empty());
     }
 
     #[test]

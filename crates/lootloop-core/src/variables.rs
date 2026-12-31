@@ -391,6 +391,7 @@ impl EntityRuntime {
 }
 
 pub type SharedEntities = std::rc::Rc<std::cell::RefCell<EntityRuntime>>;
+pub type ResolutionLog = std::rc::Rc<std::cell::RefCell<Vec<(String, Value)>>>;
 
 pub fn shared_entities(runtime: EntityRuntime) -> SharedEntities {
     std::rc::Rc::new(std::cell::RefCell::new(runtime))
@@ -403,6 +404,8 @@ pub struct EvalContext {
     duplicate_id: Option<String>,
     entities: SharedEntities,
     units: HashMap<String, UnitDef>,
+    resolution_log: Option<ResolutionLog>,
+    scheduler: Option<std::rc::Rc<std::cell::RefCell<crate::scheduler::Scheduler>>>,
 }
 
 fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()> {
@@ -543,6 +546,33 @@ impl EvalContext {
             duplicate_id,
             entities: shared_entities(EntityRuntime::default()),
             units: HashMap::new(),
+            resolution_log: None,
+            scheduler: None,
+        }
+    }
+
+    pub fn with_resolution_log(mut self, log: ResolutionLog) -> Self {
+        self.resolution_log = Some(log);
+        self
+    }
+
+    pub fn with_scheduler(
+        mut self,
+        scheduler: std::rc::Rc<std::cell::RefCell<crate::scheduler::Scheduler>>,
+    ) -> Self {
+        self.scheduler = Some(scheduler);
+        self
+    }
+
+    pub fn scheduler_rc(
+        &self,
+    ) -> Option<std::rc::Rc<std::cell::RefCell<crate::scheduler::Scheduler>>> {
+        self.scheduler.clone()
+    }
+
+    fn log_resolution(&self, name: &str, value: &Value) {
+        if let Some(log) = &self.resolution_log {
+            log.borrow_mut().push((name.to_string(), value.clone()));
         }
     }
 
@@ -840,7 +870,7 @@ impl EvalContext {
                                 texts.push(text.clone());
                             }
                         }
-                        Effect::DeleteEntity { .. } => {}
+                        Effect::DeleteEntity { .. } | Effect::CancelEvent { .. } => {}
                         Effect::TriggerSource { .. } => {}
                     }
                 }
@@ -1024,9 +1054,11 @@ impl EvalContext {
         visiting: &RefCell<HashSet<String>>,
     ) -> FormulaResult<Value> {
         if let Some(v) = roll.get(name) {
+            self.log_resolution(name, v);
             return Ok(v.clone());
         }
         if let Some(v) = state.get(name) {
+            self.log_resolution(name, v);
             return Ok(v.clone());
         }
         let def = self
@@ -1043,6 +1075,7 @@ impl EvalContext {
             }
             check_value_constraints(def, &value)?;
             self.check_bounds(def, &value)?;
+            self.log_resolution(name, &value);
             return Ok(value);
         }
         let value = match def.role {
@@ -1082,6 +1115,7 @@ impl EvalContext {
         }
         check_value_constraints(def, &value)?;
         self.check_bounds(def, &value)?;
+        self.log_resolution(name, &value);
         Ok(value)
     }
 
@@ -1104,6 +1138,7 @@ impl EvalContext {
             }
             check_value_constraints(def, &value)?;
             self.check_bounds(def, &value)?;
+            self.log_resolution(name, &value);
             return Ok(value);
         }
         let value = match def.role {
@@ -1143,6 +1178,7 @@ impl EvalContext {
         }
         check_value_constraints(def, &value)?;
         self.check_bounds(def, &value)?;
+        self.log_resolution(name, &value);
         Ok(value)
     }
 }

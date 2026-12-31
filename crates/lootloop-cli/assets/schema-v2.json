@@ -334,6 +334,12 @@
         },
         {
           "properties": {
+            "type": { "const": "cancel_event" }
+          },
+          "required": ["id"]
+        },
+        {
+          "properties": {
             "type": { "const": "trigger_source" }
           },
           "required": ["source"]
@@ -355,6 +361,7 @@
             "create_entity",
             "delete_entity",
             "transfer",
+            "cancel_event",
             "trigger_source"
           ]
         },

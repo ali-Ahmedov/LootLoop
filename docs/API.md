@@ -80,6 +80,12 @@ parentheses. Functions: `if(cond, a, b)` (lazy), `min`, `max`,
 `clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero),
 `abs`, `sqrt`, `pow`, `log` (natural), `log10`, `exp`, `sin`, `cos`,
 `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, plus curve calls.
+Entity traversal: `prop(instance_id, "property")` reads a property
+of an instance (nested calls traverse references, e.g.
+`prop(prop("w1", "store"), "capacity")`), `exists(instance_id)`
+tests instance presence. Units: `convert(value, "from", "to")`
+converts via declared unit definitions (same base dimension
+required).
 No loops, scripts, IO, or randomness inside formulas. Errors are
 structured: unknown name, circular reference, type mismatch, divide
 by zero, overflow/non-finite, and range violations (probabilities
@@ -159,6 +165,9 @@ Exactly one of:
 - `{type: "transfer", from, to, amount}` — atomic move between two
   state variables; amount must be finite, ≥ 0, and ≤ source balance
   (both endpoints must be state variables).
+- `{type: "cancel_event", id}` — removes a scheduled event by id
+  (inside a scheduled run; cancellation is not rolled back with
+  its outcome).
 - `{type: "trigger_source", source}` — nested roll, depth ≤ 8;
   static trigger cycles are rejected at validation.
 
@@ -255,6 +264,30 @@ distribution parameters are range-validated. Division by zero is
 a structured error. Rounding is round-half-away-from-zero
 (`round`), applied only where authored — curves and formulas do
 not round implicitly (round last).
+
+## Collection semantics
+
+Aggregates evaluate over a snapshot of the collection at the
+moment of evaluation (effects earlier in the same outcome are
+visible; effects later are not). There is no iterator construct,
+so mutation-during-iteration cannot occur: creation order is
+insertion order, deletion removes immediately, and aggregates are
+order-independent for sum/avg/min/max/count except floating-point
+summation follows insertion order (deterministic). Deleting a
+referenced instance is rejected; deleting then recreating the
+same id in one outcome is legal and later reads see the new
+instance.
+
+## Determinism contract
+
+Guaranteed: same project file + same seed + same engine major
+version + same platform ⇒ identical streams, traces, and results.
+Not guaranteed bit-for-bit across platforms for transcendental
+functions (libm last-ulp differences may flip a borderline roll).
+Named streams are isolated: adding unrelated rolls (incl. plain
+sources/events) never changes a named stream's sequence.
+Scheduler order is (time, insertion sequence) — deterministic
+across runs on any platform.
 
 ## Determinism and exactness
 

@@ -54,7 +54,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli explain <project.v2.json> --var NAME [--scenario ID]\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -81,6 +81,11 @@ enum Command {
     },
     Classify {
         path: String,
+    },
+    Explain {
+        path: String,
+        scenario: Option<String>,
+        variable: String,
     },
     Schema,
     Migrate {
@@ -119,6 +124,8 @@ enum Command {
         values2: Vec<f64>,
         track1: String,
         track2: String,
+        minimize1: bool,
+        minimize2: bool,
         max_obj2: Option<f64>,
         seed: u64,
         out: Option<String>,
@@ -180,7 +187,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             return Ok(Command::Schema);
         }
         "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare"
-        | "solve" | "classify" | "pareto" => {}
+        | "solve" | "classify" | "pareto" | "explain" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -305,6 +312,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut pareto_track1: Option<String> = None;
     let mut pareto_track2: Option<String> = None;
     let mut pareto_max_obj2: Option<f64> = None;
+    let mut pareto_min1 = false;
+    let mut pareto_min2 = false;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -417,6 +426,20 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 *slot = Some(parsed);
                 i += 2;
             }
+            "--min1" if first == "pareto" => {
+                if pareto_min1 {
+                    return Err("--min1 given twice".to_string());
+                }
+                pareto_min1 = true;
+                i += 1;
+            }
+            "--min2" if first == "pareto" => {
+                if pareto_min2 {
+                    return Err("--min2 given twice".to_string());
+                }
+                pareto_min2 = true;
+                i += 1;
+            }
             "--max-obj2" if first == "pareto" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--max-obj2 requires a value".to_string());
@@ -480,7 +503,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 );
                 i += 2;
             }
-            "--var" if first == "sweep" || first == "solve" => {
+            "--var" if first == "sweep" || first == "solve" || first == "explain" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--var requires a value".to_string());
                 };
@@ -637,6 +660,16 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             out: out_file,
         });
     }
+    if first == "explain" {
+        let Some(variable) = sweep_variable else {
+            return Err("explain requires --var NAME".to_string());
+        };
+        return Ok(Command::Explain {
+            path: path.clone(),
+            scenario,
+            variable,
+        });
+    }
     if first == "pareto" {
         let (
             Some(variable1),
@@ -668,6 +701,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             values2,
             track1,
             track2,
+            minimize1: pareto_min1,
+            minimize2: pareto_min2,
             max_obj2: pareto_max_obj2,
             seed,
             out: out_file,
@@ -1023,6 +1058,8 @@ fn pareto_command(
     values2: &[f64],
     track1: &str,
     track2: &str,
+    minimize1: bool,
+    minimize2: bool,
     max_obj2: Option<f64>,
     seed: u64,
     out: &Option<String>,
@@ -1030,7 +1067,8 @@ fn pareto_command(
     let project = load_project(path)?;
     let scenario = select_scenario(&project, scenario_id)?.clone();
     let result = lootloop_api::pareto_frontier(
-        &project, &scenario, variable1, values1, variable2, values2, track1, track2, max_obj2, seed,
+        &project, &scenario, variable1, values1, variable2, values2, track1, track2, minimize1,
+        minimize2, max_obj2, seed,
     )
     .map_err(map_core)?;
     emit(out, result.to_string())
@@ -1323,6 +1361,21 @@ fn compare_command(
     )
 }
 
+fn explain_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    variable: &str,
+) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let scenario = match scenario_id {
+        Some(_) => Some(select_scenario(&project, scenario_id)?.clone()),
+        None => None,
+    };
+    let value =
+        lootloop_api::explain_variable(&project, scenario.as_ref(), variable).map_err(map_core)?;
+    Ok(value.to_string())
+}
+
 fn classify_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let value = lootloop_api::classify_project(&project).map_err(map_core)?;
@@ -1416,6 +1469,11 @@ fn main() -> ExitCode {
         } => exact_command(path, scenario, item, *expected, *attempts),
         Command::Validate { path } => validate_command(path),
         Command::Classify { path } => classify_command(path),
+        Command::Explain {
+            path,
+            scenario,
+            variable,
+        } => explain_command(path, scenario, variable),
         Command::Migrate { path, out } => migrate_command(path, out),
         Command::Report {
             path,
@@ -1500,12 +1558,14 @@ fn main() -> ExitCode {
             values2,
             track1,
             track2,
+            minimize1,
+            minimize2,
             max_obj2,
             seed,
             out,
         } => pareto_command(
-            path, scenario, variable1, values1, variable2, values2, track1, track2, *max_obj2,
-            *seed, out,
+            path, scenario, variable1, values1, variable2, values2, track1, track2, *minimize1,
+            *minimize2, *max_obj2, *seed, out,
         ),
         Command::Schema => {
             println!("{SCHEMA_V2}");

@@ -493,6 +493,8 @@ pub fn pareto_frontier(
     values2: &[f64],
     track1: &str,
     track2: &str,
+    minimize1: bool,
+    minimize2: bool,
     max_obj2: Option<f64>,
     seed: u64,
 ) -> Result<serde_json::Value> {
@@ -542,8 +544,17 @@ pub fn pareto_frontier(
             ))
         })
     };
-    let dominates =
-        |a: (f64, f64), b: (f64, f64)| a.0 >= b.0 && a.1 >= b.1 && (a.0 > b.0 || a.1 > b.1);
+    let dominates = |a: (f64, f64), b: (f64, f64)| {
+        let better_or_equal = |x: f64, y: f64, minimize: bool| {
+            if minimize { x <= y } else { x >= y }
+        };
+        let strictly_better = |x: f64, y: f64, minimize: bool| {
+            if minimize { x < y } else { x > y }
+        };
+        better_or_equal(a.0, b.0, minimize1)
+            && better_or_equal(a.1, b.1, minimize2)
+            && (strictly_better(a.0, b.0, minimize1) || strictly_better(a.1, b.1, minimize2))
+    };
     let mut points: Vec<serde_json::Value> = Vec::new();
     let mut objectives: Vec<(f64, f64, usize, usize)> = Vec::new();
     for (i, v1) in values1.iter().enumerate() {
@@ -581,7 +592,10 @@ pub fn pareto_frontier(
     Ok(serde_json::json!({
         "ok": true,
         "command": "pareto",
-        "direction": "maximize both objectives",
+        "direction": {
+            "objective1": if minimize1 { "minimize" } else { "maximize" },
+            "objective2": if minimize2 { "minimize" } else { "maximize" },
+        },
         "seed": seed,
         "points": points,
         "frontier": frontier,
@@ -713,6 +727,38 @@ pub fn rare_event_estimate(
         "wilson95": lootloop_core::wilson_interval(successes, trials, 0.95),
         "method": "Wilson score interval on Bernoulli run outcomes; prefer exact enumeration where supported",
         "seed": seed,
+    }))
+}
+
+pub fn explain_variable(
+    project: &ProjectV2,
+    scenario: Option<&ScenarioDef>,
+    variable: &str,
+) -> Result<serde_json::Value> {
+    let curves = curves_map(&project.curves)?;
+    let inputs = match scenario {
+        Some(scenario) => merged_inputs(scenario, &project.profiles)?,
+        None => std::collections::HashMap::new(),
+    };
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let ctx = EvalContext::new(project.variables.clone(), inputs, curves)
+        .with_entities_shared(project_entities(project))
+        .with_unit_defs(project.unit_defs.clone())
+        .with_resolution_log(log.clone());
+    let value = ctx
+        .resolve(variable)
+        .map_err(|e| CoreError::Validation(e.to_string()))?;
+    let resolutions: Vec<serde_json::Value> = log
+        .borrow()
+        .iter()
+        .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+        .collect();
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "explain",
+        "variable": variable,
+        "value": value,
+        "resolutions": resolutions,
     }))
 }
 
@@ -1961,6 +2007,8 @@ mod tests {
             &[0.0, 10.0],
             "hits",
             "score",
+            false,
+            false,
             None,
             7,
         )
@@ -1970,6 +2018,27 @@ mod tests {
         let point = &result["points"][frontier[0].as_u64().unwrap() as usize];
         assert_eq!(point["values"]["rate"], serde_json::json!(1.0));
         assert_eq!(point["values"]["bonus"], serde_json::json!(10.0));
+
+        let minimized = pareto_frontier(
+            &project,
+            &project.scenarios[0],
+            "rate",
+            &[0.0, 1.0],
+            "bonus",
+            &[0.0, 10.0],
+            "hits",
+            "score",
+            true,
+            true,
+            None,
+            7,
+        )
+        .unwrap();
+        let frontier = minimized["frontier"].as_array().unwrap();
+        assert_eq!(frontier.len(), 2, "min frontier: {minimized}");
+        let point = &minimized["points"][frontier[0].as_u64().unwrap() as usize];
+        assert_eq!(point["values"]["rate"], serde_json::json!(0.0));
+        assert_eq!(point["values"]["bonus"], serde_json::json!(0.0));
     }
 
     #[test]

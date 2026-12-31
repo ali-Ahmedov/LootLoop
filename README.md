@@ -57,6 +57,7 @@ lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percent
 lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
 lootloop-cli classify <project.v2.json>
+lootloop-cli explain <project.v2.json> --var NAME [--scenario ID]
 lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema
 lootloop-cli --version
