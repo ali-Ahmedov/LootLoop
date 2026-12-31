@@ -182,6 +182,8 @@
             "normal",
             "poisson",
             "exponential",
+            "geometric",
+            "binomial",
             "weighted_single",
             "independent_rolls",
             "multiple_weighted"

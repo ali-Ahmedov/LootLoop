@@ -92,6 +92,41 @@ pub fn roll_poisson(lambda: f64, rng: &mut SeededRng) -> Result<i64> {
     }
 }
 
+pub fn roll_geometric(probability: f64, rng: &mut SeededRng) -> Result<i64> {
+    if !probability.is_finite() || probability <= 0.0 || probability > 1.0 {
+        return Err(CoreError::Validation(
+            "geometric probability must be finite and in (0, 1]".to_string(),
+        ));
+    }
+    let mut failures: i64 = 0;
+    loop {
+        if rng.next_unit() < probability {
+            return Ok(failures);
+        }
+        failures += 1;
+        if failures > 10_000_000 {
+            return Err(CoreError::Validation(
+                "geometric roll exceeded iteration cap".to_string(),
+            ));
+        }
+    }
+}
+
+pub fn roll_binomial(trials: u32, probability: f64, rng: &mut SeededRng) -> Result<i64> {
+    if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+        return Err(CoreError::Validation(
+            "binomial probability must be finite and in [0, 1]".to_string(),
+        ));
+    }
+    let mut successes: i64 = 0;
+    for _ in 0..trials {
+        if rng.next_unit() < probability {
+            successes += 1;
+        }
+    }
+    Ok(successes)
+}
+
 pub fn roll_exponential(rate: f64, rng: &mut SeededRng) -> Result<f64> {
     if !rate.is_finite() || rate <= 0.0 {
         return Err(CoreError::Validation(
@@ -220,6 +255,32 @@ mod tests {
         let mean = total / trials as f64;
         assert!((0.46..=0.54).contains(&mean), "mean {mean}");
         assert!(roll_exponential(0.0, &mut rng).is_err());
+    }
+
+    #[test]
+    fn geometric_and_binomial_means_match() {
+        let mut rng = SeededRng::new(11);
+        let trials = 20_000;
+        let geo_mean: f64 = (0..trials)
+            .map(|_| roll_geometric(0.25, &mut rng).unwrap() as f64)
+            .sum::<f64>()
+            / trials as f64;
+        assert!(
+            (2.85..=3.15).contains(&geo_mean),
+            "geometric mean {geo_mean}"
+        );
+        let bin_mean: f64 = (0..trials)
+            .map(|_| roll_binomial(20, 0.25, &mut rng).unwrap() as f64)
+            .sum::<f64>()
+            / trials as f64;
+        assert!(
+            (4.85..=5.15).contains(&bin_mean),
+            "binomial mean {bin_mean}"
+        );
+        assert_eq!(roll_geometric(1.0, &mut rng).unwrap(), 0);
+        assert!(roll_geometric(0.0, &mut rng).is_err());
+        assert!(roll_binomial(10, 1.5, &mut rng).is_err());
+        assert_eq!(roll_binomial(0, 0.5, &mut rng).unwrap(), 0);
     }
 
     #[test]

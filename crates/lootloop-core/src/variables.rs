@@ -372,6 +372,55 @@ fn check_value_constraints(def: &VariableDef, value: &Value) -> FormulaResult<()
     Ok(())
 }
 
+fn inferred_unit(
+    ast: &crate::formula::Ast,
+    defs: &HashMap<String, VariableDef>,
+) -> FormulaResult<Option<String>> {
+    use crate::formula::{Ast, BinOp};
+    match ast {
+        Ast::Number(_) | Ast::Bool(_) | Ast::Choice(_) | Ast::Call { .. } => Ok(None),
+        Ast::Variable(name) => Ok(defs.get(name).and_then(|def| def.unit.clone())),
+        Ast::Neg(inner) => inferred_unit(inner, defs),
+        Ast::Not(_) => Ok(None),
+        Ast::Binary { op, left, right } => {
+            let left_unit = inferred_unit(left, defs)?;
+            let right_unit = inferred_unit(right, defs)?;
+            match op {
+                BinOp::Add | BinOp::Sub => {
+                    if let (Some(l), Some(r)) = (&left_unit, &right_unit)
+                        && l != r
+                    {
+                        return Err(FormulaError::TypeMismatch {
+                            expected: format!("operands with matching units ({l})"),
+                            found: r.clone(),
+                        });
+                    }
+                    Ok(left_unit.or(right_unit))
+                }
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    if let (Some(l), Some(r)) = (&left_unit, &right_unit)
+                        && l != r
+                    {
+                        return Err(FormulaError::TypeMismatch {
+                            expected: format!("compared units ({l})"),
+                            found: r.clone(),
+                        });
+                    }
+                    Ok(None)
+                }
+                BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                    if left_unit == right_unit && left_unit.is_some() {
+                        Ok(left_unit)
+                    } else {
+                        Ok(None)
+                    }
+                }
+                BinOp::And | BinOp::Or => Ok(None),
+            }
+        }
+    }
+}
+
 fn check_literal_bounds(def: &VariableDef, value: &Value) -> FormulaResult<()> {
     if let Value::Num(n) = value {
         if let Some(FormulaOrValue::Literal(min)) = &def.min
@@ -575,6 +624,7 @@ impl EvalContext {
                     }
                     if let Some(formula) = &def.formula {
                         let ast = crate::formula::parse(formula)?;
+                        inferred_unit(&ast, &self.defs)?;
                         let mut referenced = Vec::new();
                         crate::formula::collect_variables(&ast, &mut referenced);
                         for name in &referenced {
@@ -1209,6 +1259,21 @@ mod tests {
         assert_eq!(c.resolve("total_spending").unwrap(), Value::Num(129.0));
         assert_eq!(c.resolve("active_count").unwrap(), Value::Num(2.0));
         assert_eq!(c.resolve("avg_spending").unwrap(), Value::Num(15.0));
+    }
+
+    #[test]
+    fn unit_mismatch_in_derived_formula_is_rejected() {
+        let mut gold = VariableDef::input("gold", VarKind::Number, Value::Num(1.0));
+        gold.unit = Some("gold".to_string());
+        let mut seconds = VariableDef::input("seconds", VarKind::Number, Value::Num(1.0));
+        seconds.unit = Some("s".to_string());
+        let bad = VariableDef::derived("bad", VarKind::Number, "gold + seconds");
+        let c = ctx(vec![gold.clone(), seconds.clone(), bad], &[]);
+        assert!(c.validate().is_err());
+        let mut ok = VariableDef::derived("ok", VarKind::Number, "gold + 5");
+        ok.formula = Some("gold + 5".to_string());
+        let c = ctx(vec![gold, seconds, ok], &[]);
+        assert!(c.validate().is_ok());
     }
 
     #[test]

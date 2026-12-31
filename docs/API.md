@@ -50,6 +50,11 @@ updates?, reset_when?, reset_run_start?, min?, max?, unit?}`
 - `min`/`max`: optional bounds (formula-or-value) enforced on
   resolve; bound formulas may reference `input` variables only
   (not the variable itself, not state/derived/roll names).
+- `unit`: optional unit label. Derived-formula validation rejects
+  `+`/`-`/comparisons between operands with different known units
+  (unknown/unitless is compatible with anything). Units are
+  validation metadata only — no runtime conversion (author
+  conversions explicitly in formulas).
 - `updates` (state only): `[{on: "attempt"|"success"|"failure",
 effect}]` applied after outcomes; `on: attempt` also fires on
   skipped attempts.
@@ -87,7 +92,9 @@ replacement?, outcomes[]}` — numeric fields are formula-or-value.
 Kinds: `chance` (`probability`), `integer_range`/`decimal_range`
 (`min`, `max`; integer ranges are inclusive), `normal` (`mean`,
 `stddev`; Box–Muller), `poisson` (`mean` = λ; inter-arrival), and
-`exponential` (`rate`; inverse-CDF) — the distribution kinds expose
+`exponential` (`rate`; inverse-CDF), `geometric` (`probability`;
+failures before first success), and `binomial` (`dice_count` trials,
+`probability`) — the distribution kinds expose
 `roll_value` and always-true `success`, like ranges; exact expected
 roll value is mean / λ / 1÷rate, `dice` (`count`
 1..100, `sides` ≥ 2, `modifier`, `keep: {mode, count}` or

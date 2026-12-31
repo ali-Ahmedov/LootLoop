@@ -7,8 +7,8 @@ use crate::error::{CoreError, Result};
 use crate::formula::Value;
 use crate::model::{Outcome as V1Outcome, QuantityRange, RewardTable, SelectionConfig};
 use crate::ranges::{
-    roll_chance, roll_decimal_range, roll_exponential, roll_integer_range, roll_normal,
-    roll_poisson,
+    roll_binomial, roll_chance, roll_decimal_range, roll_exponential, roll_geometric,
+    roll_integer_range, roll_normal, roll_poisson,
 };
 use crate::rng::SeededRng;
 use crate::selection::attempt as v1_attempt;
@@ -30,6 +30,8 @@ pub enum SourceKind {
     Normal,
     Poisson,
     Exponential,
+    Geometric,
+    Binomial,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -367,6 +369,37 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
                 ));
             }
         }
+        SourceKind::Geometric => {
+            let p = required(&source.probability, &source.id, "probability")?;
+            if let FormulaOrValue::Literal(v) = p
+                && (!v.is_finite() || *v <= 0.0 || *v > 1.0)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("geometric probability literal {v} outside (0, 1]"),
+                ));
+            }
+        }
+        SourceKind::Binomial => {
+            let n = required(&source.dice_count, &source.id, "dice_count")?;
+            if let FormulaOrValue::Literal(v) = n
+                && (v.fract() != 0.0 || *v < 0.0 || *v > u32::MAX as f64)
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("binomial trials literal {v} must be a non-negative integer"),
+                ));
+            }
+            let p = required(&source.probability, &source.id, "probability")?;
+            if let FormulaOrValue::Literal(v) = p
+                && (!v.is_finite() || !(0.0..=1.0).contains(v))
+            {
+                return Err(validation(
+                    &source.id,
+                    format!("binomial probability literal {v} outside [0, 1]"),
+                ));
+            }
+        }
         SourceKind::Normal => {
             required(&source.mean, &source.id, "mean")?;
             let stddev = required(&source.stddev, &source.id, "stddev")?;
@@ -475,7 +508,9 @@ fn validate_source_fields(source: &SourceDef) -> Result<()> {
         | SourceKind::DecimalRange
         | SourceKind::Normal
         | SourceKind::Poisson
-        | SourceKind::Exponential => &["roll_value", "success"],
+        | SourceKind::Exponential
+        | SourceKind::Geometric
+        | SourceKind::Binomial => &["roll_value", "success"],
         SourceKind::Dice => {
             if source.target.is_some() {
                 &[
@@ -713,11 +748,17 @@ pub fn exact_source_success_probability(
             validate_range_bounds(entry_id, source.kind, bounds[0], bounds[1])?;
             Ok(1.0)
         }
-        SourceKind::Normal | SourceKind::Poisson | SourceKind::Exponential => {
+        SourceKind::Normal
+        | SourceKind::Poisson
+        | SourceKind::Exponential
+        | SourceKind::Geometric
+        | SourceKind::Binomial => {
             for (field, name) in [
                 (&source.mean, "mean"),
                 (&source.stddev, "stddev"),
                 (&source.rate, "rate"),
+                (&source.probability, "probability"),
+                (&source.dice_count, "dice_count"),
             ] {
                 if let Some(field) = field {
                     if field_reads_state(field, defs) {
@@ -966,6 +1007,46 @@ pub fn exact_expected_roll_value(
                 ));
             }
             Ok(1.0 / rate)
+        }
+        SourceKind::Geometric => {
+            let field = required(&source.probability, entry_id, "probability")?;
+            if field_reads_state(field, defs) {
+                return Err(unsupported_exact(
+                    entry_id,
+                    "geometric probability reads state",
+                ));
+            }
+            let p = eval_num(ctx, &empty_state, &empty_roll, entry_id, field)?;
+            if !p.is_finite() || p <= 0.0 || p > 1.0 {
+                return Err(validation(
+                    entry_id,
+                    format!("geometric probability {p} must be in (0, 1]"),
+                ));
+            }
+            Ok((1.0 - p) / p)
+        }
+        SourceKind::Binomial => {
+            let count_f = required(&source.dice_count, entry_id, "dice_count")?;
+            let prob_f = required(&source.probability, entry_id, "probability")?;
+            if field_reads_state(count_f, defs) || field_reads_state(prob_f, defs) {
+                return Err(unsupported_exact(
+                    entry_id,
+                    "binomial parameters read state",
+                ));
+            }
+            let trials = as_int(
+                eval_num(ctx, &empty_state, &empty_roll, entry_id, count_f)?,
+                entry_id,
+                "dice_count",
+            )?;
+            let p = eval_num(ctx, &empty_state, &empty_roll, entry_id, prob_f)?;
+            if trials < 0 || !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(validation(
+                    entry_id,
+                    format!("binomial parameters invalid (trials {trials}, p {p})"),
+                ));
+            }
+            Ok(trials as f64 * p)
         }
         SourceKind::Dice => {
             let resolve_int = |field: &FormulaOrValue, name: &str| -> Result<i64> {
@@ -1422,6 +1503,50 @@ fn attempt_inner(
             roll.insert("roll_value".to_string(), Value::Num(value));
             roll.insert("success".to_string(), Value::Bool(true));
             (true, Some(value), Vec::new(), Vec::new())
+        }
+        SourceKind::Geometric => {
+            let p = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.probability, entry_id, "probability")?,
+            )?;
+            let value = roll_geometric(p, rng).map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value as f64));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value as f64), Vec::new(), Vec::new())
+        }
+        SourceKind::Binomial => {
+            let trials = as_int(
+                eval_num(
+                    ctx,
+                    state,
+                    &roll,
+                    entry_id,
+                    required(&source.dice_count, entry_id, "dice_count")?,
+                )?,
+                entry_id,
+                "dice_count",
+            )?;
+            if trials < 0 || trials > u32::MAX as i64 {
+                return Err(validation(
+                    entry_id,
+                    format!("binomial trials {trials} outside supported range"),
+                ));
+            }
+            let p = eval_num(
+                ctx,
+                state,
+                &roll,
+                entry_id,
+                required(&source.probability, entry_id, "probability")?,
+            )?;
+            let value = roll_binomial(trials as u32, p, rng)
+                .map_err(|e| validation(entry_id, e.to_string()))?;
+            roll.insert("roll_value".to_string(), Value::Num(value as f64));
+            roll.insert("success".to_string(), Value::Bool(true));
+            (true, Some(value as f64), Vec::new(), Vec::new())
         }
         SourceKind::Dice => {
             let count = as_int(

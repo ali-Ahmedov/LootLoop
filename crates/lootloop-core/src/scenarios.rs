@@ -588,7 +588,17 @@ fn run_scenario_inner(
             ));
         }
 
+        let mut fires_this_tick: u64 = 0;
         while let Some(event) = scheduler.pop_due(current_time) {
+            fires_this_tick += 1;
+            if fires_this_tick > 1000 {
+                return Err(validation(
+                    &scenario.id,
+                    format!(
+                        "event loop limit exceeded at time {current_time} (max 1000 fires per tick)"
+                    ),
+                ));
+            }
             let outcome = attempt_source(
                 sources,
                 &event.source_id,
@@ -2493,6 +2503,45 @@ mod tests {
         };
         let mut rng = SeededRng::new(1);
         assert!(run_scenario(&[source], &greedy, &defs, &[], HashMap::new(), &mut rng).is_err());
+    }
+
+    #[test]
+    fn same_timestamp_event_loop_is_capped() {
+        let scenario = ScenarioDef {
+            id: "loopy".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(3.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: Some(FormulaOrValue::literal(2.0)),
+            track_events: false,
+            invariants: vec![],
+            events: vec![ScheduledEventDef {
+                id: "spin".to_string(),
+                at: FormulaOrValue::literal(0.0),
+                source_id: "roll".to_string(),
+                every: Some(FormulaOrValue::literal(0.001)),
+                max_fires: None,
+            }],
+        };
+        let mut rng = SeededRng::new(1);
+        let error = run_scenario(
+            &[chance_source(0.0)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("event loop limit"), "error: {error}");
     }
 
     #[test]
