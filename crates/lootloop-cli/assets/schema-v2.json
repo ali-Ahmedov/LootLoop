@@ -180,6 +180,7 @@
         "mean": { "$ref": "#/$defs/formulaOrValue" },
         "stddev": { "$ref": "#/$defs/formulaOrValue" },
         "rate": { "$ref": "#/$defs/formulaOrValue" },
+        "stream": { "type": "string" },
         "min": { "$ref": "#/$defs/formulaOrValue" },
         "max": { "$ref": "#/$defs/formulaOrValue" },
         "count": { "$ref": "#/$defs/formulaOrValue" },

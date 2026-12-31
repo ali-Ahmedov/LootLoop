@@ -8,11 +8,31 @@ const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
 #[derive(Debug, Clone)]
 pub struct SeededRng {
     state: u64,
+    initial_seed: u64,
+}
+
+pub fn derived_stream_seed(root_seed: u64, stream_name: &str, counter: u64) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in stream_name.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut mixed = root_seed ^ hash ^ counter.wrapping_mul(SPLITMIX_INCREMENT);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(SPLITMIX_MIX_MULTIPLIER_A);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(SPLITMIX_MIX_MULTIPLIER_B);
+    mixed ^ (mixed >> 31)
 }
 
 impl SeededRng {
     pub fn new(seed: u64) -> Self {
-        Self { state: seed }
+        Self {
+            state: seed,
+            initial_seed: seed,
+        }
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.initial_seed
     }
 
     pub fn next_u64(&mut self) -> u64 {

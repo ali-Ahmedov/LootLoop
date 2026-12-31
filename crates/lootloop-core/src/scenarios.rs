@@ -471,6 +471,8 @@ fn run_scenario_inner(
     let mut samples: Vec<f64> = Vec::new();
     let mut attempts_done: u64 = 0;
     let stopped_by: Option<String>;
+    let root_seed = rng.seed();
+    let mut stream_counters: HashMap<String, u64> = HashMap::new();
 
     let time_step_value = match &scenario.time_step {
         Some(field) => {
@@ -552,6 +554,8 @@ fn run_scenario_inner(
                 &mut state,
                 rng,
                 &mut inventory,
+                &mut stream_counters,
+                root_seed,
             )
             .map_err(|e| validation(&scenario.id, e.to_string()))?;
             for (item, qty) in &outcome.grants {
@@ -600,6 +604,8 @@ fn run_scenario_inner(
             &mut state,
             rng,
             &mut inventory,
+            &mut stream_counters,
+            root_seed,
         )
         .map_err(|e| validation(&scenario.id, e.to_string()))?;
         attempts_done += 1;
@@ -615,6 +621,8 @@ fn run_scenario_inner(
                 rng,
                 depth: 0,
                 inventory: &mut inventory,
+                stream_counters: &mut stream_counters,
+                root_seed,
             };
             let mut update_grants: Vec<(String, f64)> = Vec::new();
             for def in defs {
@@ -1061,6 +1069,7 @@ mod tests {
             mean: None,
             stddev: None,
             rate: None,
+            stream: None,
             outcomes: vec![],
         }
     }

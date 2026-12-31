@@ -95,6 +95,12 @@ roll value is mean / λ / 1÷rate, `dice` (`count`
 `weighted_single`, `independent_rolls`, `multiple_weighted`
 (`draws` or `draws_range`, `replacement`).
 
+Optional `stream: "name"` gives the source an independent RNG
+stream derived from (run seed, stream name, per-stream counter):
+rolls for that source do not consume the shared stream, and
+unrelated rolls elsewhere do not shift its sequence. Sources
+without `stream` share the run's main stream in declaration order.
+
 `condition` (formula, default true) gates the source per attempt;
 a false condition is a skipped attempt (counts toward duration,
 `on: attempt` updates still apply, no roll is consumed).

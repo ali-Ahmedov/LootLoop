@@ -165,6 +165,8 @@ pub struct SourceDef {
     pub stddev: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<FormulaOrValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<String>,
     #[serde(default)]
     pub outcomes: Vec<OutcomeDef>,
 }
@@ -560,6 +562,7 @@ pub fn validate_sources(sources: &[SourceDef]) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn attempt_source(
     sources: &[SourceDef],
     entry_id: &str,
@@ -567,8 +570,20 @@ pub fn attempt_source(
     state: &mut HashMap<String, Value>,
     rng: &mut SeededRng,
     inventory: &mut std::collections::BTreeMap<String, f64>,
+    stream_counters: &mut HashMap<String, u64>,
+    root_seed: u64,
 ) -> Result<AttemptOutcome> {
-    attempt_inner(sources, entry_id, ctx, state, rng, 0, inventory)
+    attempt_inner(
+        sources,
+        entry_id,
+        ctx,
+        state,
+        rng,
+        0,
+        inventory,
+        stream_counters,
+        root_seed,
+    )
 }
 
 fn names_read_state(
@@ -1215,6 +1230,7 @@ fn build_reward_table(
     Ok(table)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attempt_inner(
     sources: &[SourceDef],
     entry_id: &str,
@@ -1223,6 +1239,8 @@ fn attempt_inner(
     rng: &mut SeededRng,
     depth: usize,
     inventory: &mut std::collections::BTreeMap<String, f64>,
+    stream_counters: &mut HashMap<String, u64>,
+    root_seed: u64,
 ) -> Result<AttemptOutcome> {
     if depth > MAX_TRIGGER_DEPTH {
         return Err(validation(
@@ -1245,6 +1263,18 @@ fn attempt_inner(
             roll_value: None,
         });
     }
+
+    let mut stream_rng_storage: Option<SeededRng>;
+    let rng: &mut SeededRng = match &source.stream {
+        Some(name) => {
+            let counter = stream_counters.entry(name.clone()).or_insert(0);
+            let seed = crate::rng::derived_stream_seed(root_seed, name, *counter);
+            *counter += 1;
+            stream_rng_storage = Some(SeededRng::new(seed));
+            stream_rng_storage.as_mut().expect("stream rng just set")
+        }
+        None => rng,
+    };
 
     let mut roll: HashMap<String, Value> = HashMap::new();
     let (success, roll_value, table_grants, selected_ids) = match source.kind {
@@ -1484,6 +1514,8 @@ fn attempt_inner(
         rng,
         depth,
         inventory,
+        stream_counters,
+        root_seed,
     };
     let is_table = matches!(
         source.kind,
@@ -1535,6 +1567,8 @@ pub(crate) struct AttemptRun<'a> {
     pub(crate) rng: &'a mut SeededRng,
     pub(crate) depth: usize,
     pub(crate) inventory: &'a mut std::collections::BTreeMap<String, f64>,
+    pub(crate) stream_counters: &'a mut HashMap<String, u64>,
+    pub(crate) root_seed: u64,
 }
 
 fn resolve_grant_quantity(
@@ -1726,6 +1760,8 @@ pub(crate) fn apply_effect(
                 &mut *run.rng,
                 run.depth + 1,
                 run.inventory,
+                run.stream_counters,
+                run.root_seed,
             )?;
             grants.extend(nested.grants);
             Ok(())
@@ -1784,6 +1820,7 @@ mod tests {
                 mean: None,
                 stddev: None,
                 rate: None,
+                stream: None,
             },
             SourceDef {
                 id: "xp-range".to_string(),
@@ -1819,8 +1856,71 @@ mod tests {
                 mean: None,
                 stddev: None,
                 rate: None,
+                stream: None,
             },
         ]
+    }
+
+    #[test]
+    fn named_stream_is_isolated_from_main_rng() {
+        let mut streamed = SourceDef {
+            id: "streamed".to_string(),
+            name: String::new(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(0.5)),
+            stream: Some("alpha".to_string()),
+            ..SourceDef::default()
+        };
+        let mut plain = SourceDef {
+            id: "plain".to_string(),
+            name: String::new(),
+            kind: SourceKind::Chance,
+            probability: Some(FormulaOrValue::literal(0.5)),
+            ..SourceDef::default()
+        };
+        let ctx = ctx_with(vec![]);
+        let run_streamed = |interleave_plain: bool| {
+            let sources = vec![streamed.clone(), plain.clone()];
+            let mut state = HashMap::new();
+            let mut rng = SeededRng::new(7);
+            let mut inventory = std::collections::BTreeMap::new();
+            let mut counters: HashMap<String, u64> = HashMap::new();
+            let mut sequence = Vec::new();
+            for _ in 0..50 {
+                if interleave_plain {
+                    attempt_source(
+                        &sources,
+                        "plain",
+                        &ctx,
+                        &mut state,
+                        &mut rng,
+                        &mut inventory,
+                        &mut counters,
+                        7,
+                    )
+                    .unwrap();
+                }
+                let outcome = attempt_source(
+                    &sources,
+                    "streamed",
+                    &ctx,
+                    &mut state,
+                    &mut rng,
+                    &mut inventory,
+                    &mut counters,
+                    7,
+                )
+                .unwrap();
+                sequence.push(outcome.success);
+            }
+            sequence
+        };
+        let alone = run_streamed(false);
+        let interleaved = run_streamed(true);
+        assert_eq!(alone, interleaved);
+        assert!(alone.contains(&true) && alone.contains(&false));
+        streamed.outcomes.clear();
+        plain.outcomes.clear();
     }
 
     #[test]
@@ -1843,6 +1943,8 @@ mod tests {
                 &mut state,
                 &mut rng,
                 &mut std::collections::BTreeMap::new(),
+                &mut std::collections::HashMap::new(),
+                0,
             )
             .unwrap();
         }
@@ -1891,6 +1993,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut inventory,
+            &mut std::collections::HashMap::new(),
+            42,
         );
         assert!(result.is_err());
         assert_eq!(state["xp"].as_num().unwrap(), 7.0);
@@ -1948,6 +2052,7 @@ mod tests {
             mean: None,
             stddev: None,
             rate: None,
+            stream: None,
         }];
         let ctx = ctx_with(vec![
             VariableDef::input("level", VarKind::Number, Value::Num(3.0)),
@@ -1965,6 +2070,8 @@ mod tests {
                 &mut state,
                 &mut rng,
                 &mut std::collections::BTreeMap::new(),
+                &mut std::collections::HashMap::new(),
+                0,
             )
             .unwrap();
         }
@@ -2009,6 +2116,7 @@ mod tests {
             mean: None,
             stddev: None,
             rate: None,
+            stream: None,
         }];
         let ctx = ctx_with(vec![
             VariableDef::state("counter_since_drop", VarKind::Number, Value::Num(0.0)),
@@ -2030,6 +2138,8 @@ mod tests {
                     &mut state,
                     &mut rng,
                     &mut std::collections::BTreeMap::new(),
+                    &mut std::collections::HashMap::new(),
+                    0,
                 )
                 .unwrap();
                 if outcome.success {
@@ -2064,6 +2174,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut std::collections::BTreeMap::new(),
+            &mut std::collections::HashMap::new(),
+            0,
         )
         .unwrap();
         assert!(outcome.skipped);
@@ -2099,6 +2211,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut std::collections::BTreeMap::new(),
+            &mut std::collections::HashMap::new(),
+            0,
         )
         .unwrap();
         assert!(outcome.success);
@@ -2165,6 +2279,8 @@ mod tests {
                 &mut state,
                 &mut rng,
                 &mut std::collections::BTreeMap::new(),
+                &mut std::collections::HashMap::new(),
+                0,
             )
             .unwrap();
             assert!(outcome.success);
@@ -2499,6 +2615,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut std::collections::BTreeMap::new(),
+            &mut std::collections::HashMap::new(),
+            0,
         )
         .unwrap();
         assert!(outcome.success);
@@ -2642,6 +2760,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut std::collections::BTreeMap::new(),
+            &mut std::collections::HashMap::new(),
+            0,
         )
         .unwrap();
         assert!(outcome.grants.is_empty());
@@ -2707,6 +2827,8 @@ mod tests {
             &mut state,
             &mut rng,
             &mut std::collections::BTreeMap::new(),
+            &mut std::collections::HashMap::new(),
+            0,
         )
         .unwrap();
         assert_eq!(outcome.grants, vec![("ammo".to_string(), 3.0)]);
@@ -2730,7 +2852,9 @@ mod tests {
                 &ctx,
                 &mut state,
                 &mut rng,
-                &mut std::collections::BTreeMap::new()
+                &mut std::collections::BTreeMap::new(),
+                &mut std::collections::HashMap::new(),
+                0
             )
             .is_err()
         );
