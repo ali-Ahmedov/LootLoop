@@ -55,6 +55,7 @@ lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --tar
 lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE]
 lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>
+lootloop-cli classify <project.v2.json>
 lootloop-cli migrate <project.v1.json> [--out FILE]
 lootloop-cli schema
 lootloop-cli --version

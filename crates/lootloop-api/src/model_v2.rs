@@ -614,6 +614,114 @@ pub fn migrate_v1_project_with_report(
     (project, warnings)
 }
 
+pub fn classify_project(project: &ProjectV2) -> Result<serde_json::Value> {
+    let mut levels = serde_json::Map::new();
+    let formula_result = EvalContext::new(
+        project.variables.clone(),
+        std::collections::HashMap::new(),
+        curves_map(&project.curves).unwrap_or_default(),
+    )
+    .validate();
+    levels.insert(
+        "FORMULA_VALID".to_string(),
+        serde_json::json!({
+            "passed": formula_result.is_ok(),
+            "evidence": formula_result.err().map(|e| e.to_string()),
+        }),
+    );
+    let model_result = (|| -> Result<()> {
+        curves_map(&project.curves)?;
+        lootloop_core::validate_sources(&project.sources)?;
+        lootloop_core::validate_effect_targets(&project.variables, &project.sources, &project.id)?;
+        Ok(())
+    })();
+    levels.insert(
+        "MODEL_VALID".to_string(),
+        serde_json::json!({
+            "passed": model_result.is_ok(),
+            "evidence": model_result.err().map(|e| e.to_string()),
+        }),
+    );
+    let config_result = validate_project_v2(project);
+    levels.insert(
+        "CONFIG_VALID".to_string(),
+        serde_json::json!({
+            "passed": config_result.is_ok(),
+            "evidence": config_result.err().map(|e| e.to_string()),
+        }),
+    );
+    let first_scenario = project.scenarios.first();
+    let (state_ok, sample_count) = match first_scenario {
+        Some(scenario) => match scenario_report(project, scenario, 42) {
+            Ok(report) => {
+                let count = report["samples"]["count"].as_u64().unwrap_or(0);
+                (true, count)
+            }
+            Err(_) => (false, 0),
+        },
+        None => (false, 0),
+    };
+    levels.insert(
+        "STATE_TRANSITIONS_VALID".to_string(),
+        serde_json::json!({
+            "passed": state_ok,
+            "evidence": if state_ok {
+                serde_json::json!(format!("scenario {} executed at seed 42", first_scenario.map(|s| s.id.as_str()).unwrap_or_default()))
+            } else {
+                serde_json::json!("no scenario executed successfully at seed 42")
+            },
+        }),
+    );
+    levels.insert(
+        "STATISTICALLY_SUPPORTED".to_string(),
+        serde_json::json!({
+            "passed": sample_count >= 1000,
+            "evidence": format!("{sample_count} tracked samples at seed 42 (threshold 1000)"),
+        }),
+    );
+    let (assertions_passed, assertions_evidence) = if project.assertions.is_empty() {
+        (false, "no bundled assertions in project".to_string())
+    } else {
+        match run_preset_assertions(project, 42) {
+            Ok(rows) => {
+                let passed = rows.iter().all(|row| row["passed"].as_bool() == Some(true));
+                (
+                    passed,
+                    if passed {
+                        format!(
+                            "{} bundled assertion(s) passed at seed 42",
+                            project.assertions.len()
+                        )
+                    } else {
+                        "bundled assertions did not all pass at seed 42".to_string()
+                    },
+                )
+            }
+            Err(error) => (false, error.to_string()),
+        }
+    };
+    levels.insert(
+        "SCENARIO_VERIFIED".to_string(),
+        serde_json::json!({
+            "passed": assertions_passed,
+            "evidence": assertions_evidence,
+        }),
+    );
+    levels.insert(
+        "BALANCE_CERTIFIED".to_string(),
+        serde_json::json!({
+            "passed": false,
+            "evidence": "balance certification requires explicit external acceptance criteria; the engine does not certify balance from the project file alone",
+        }),
+    );
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "classify",
+        "project": project.id,
+        "levels": levels,
+    }))
+}
+
 pub fn validate_project_v2(project: &ProjectV2) -> Result<serde_json::Value> {
     lootloop_core::validate_sources(&project.sources)?;
     curves_map(&project.curves)?;
@@ -1253,6 +1361,37 @@ mod tests {
             40,
         );
         assert!(unbracketed.is_err());
+    }
+
+    #[test]
+    fn classify_levels_are_honest() {
+        let project = parse_project_v2(RPG_PRESET).unwrap();
+        let classified = classify_project(&project).unwrap();
+        let levels = &classified["levels"];
+        assert_eq!(levels["FORMULA_VALID"]["passed"], serde_json::json!(true));
+        assert_eq!(levels["MODEL_VALID"]["passed"], serde_json::json!(true));
+        assert_eq!(levels["CONFIG_VALID"]["passed"], serde_json::json!(true));
+        assert_eq!(
+            levels["STATE_TRANSITIONS_VALID"]["passed"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            levels["SCENARIO_VERIFIED"]["passed"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            levels["BALANCE_CERTIFIED"]["passed"],
+            serde_json::json!(false)
+        );
+
+        let mut broken = project.clone();
+        broken.variables[0].formula = Some("missing_var + 1".to_string());
+        broken.variables[0].role = lootloop_core::VarRole::Derived;
+        let classified = classify_project(&broken).unwrap();
+        assert_eq!(
+            classified["levels"]["FORMULA_VALID"]["passed"],
+            serde_json::json!(false)
+        );
     }
 
     #[test]

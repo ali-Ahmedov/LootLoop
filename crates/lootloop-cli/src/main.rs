@@ -53,7 +53,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -76,6 +76,9 @@ enum Command {
         attempts: bool,
     },
     Validate {
+        path: String,
+    },
+    Classify {
         path: String,
     },
     Schema,
@@ -163,7 +166,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             return Ok(Command::Schema);
         }
         "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare"
-        | "solve" => {}
+        | "solve" | "classify" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -174,6 +177,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             return Err("validate takes only a project file".to_string());
         }
         return Ok(Command::Validate { path: path.clone() });
+    }
+    if first == "classify" {
+        if args.len() != 2 {
+            return Err("classify takes only a project file".to_string());
+        }
+        return Ok(Command::Classify { path: path.clone() });
     }
     if first == "migrate" {
         let mut out: Option<String> = None;
@@ -1128,6 +1137,12 @@ fn compare_command(
     )
 }
 
+fn classify_command(path: &str) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let value = lootloop_api::classify_project(&project).map_err(map_core)?;
+    Ok(value.to_string())
+}
+
 fn validate_command(path: &str) -> Result<String, (u8, String)> {
     let project = load_project(path)?;
     let value = lootloop_api::validate_project_v2(&project)
@@ -1214,6 +1229,7 @@ fn main() -> ExitCode {
             attempts,
         } => exact_command(path, scenario, item, *expected, *attempts),
         Command::Validate { path } => validate_command(path),
+        Command::Classify { path } => classify_command(path),
         Command::Migrate { path, out } => migrate_command(path, out),
         Command::Report {
             path,
