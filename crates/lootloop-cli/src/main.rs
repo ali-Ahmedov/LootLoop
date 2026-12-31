@@ -53,7 +53,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -89,6 +89,21 @@ enum Command {
         variable: String,
         values: Vec<f64>,
         seed: u64,
+        out: Option<String>,
+    },
+    Solve {
+        path: String,
+        scenario: Option<String>,
+        variable: String,
+        track: String,
+        lo: f64,
+        hi: f64,
+        target: f64,
+        stat: AssertStat,
+        percentile: f64,
+        seed: u64,
+        tolerance: f64,
+        evals: usize,
         out: Option<String>,
     },
     Report {
@@ -147,7 +162,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             }
             return Ok(Command::Schema);
         }
-        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare" => {}
+        "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare"
+        | "solve" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -253,6 +269,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut assert_op: Option<String> = None;
     let mut assert_expected: Option<f64> = None;
     let mut assert_tolerance: Option<f64> = None;
+    let mut solve_track: Option<String> = None;
+    let mut solve_lo: Option<f64> = None;
+    let mut solve_hi: Option<f64> = None;
+    let mut solve_target: Option<f64> = None;
+    let mut solve_tolerance: Option<f64> = None;
+    let mut solve_evals: Option<usize> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -302,7 +324,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 i += 2;
             }
             "--out"
-                if first == "run" || first == "report" || first == "sweep" || first == "assert" =>
+                if first == "run"
+                    || first == "report"
+                    || first == "sweep"
+                    || first == "assert"
+                    || first == "solve" =>
             {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--out requires a value".to_string());
@@ -313,7 +339,54 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 out_file = Some(value.clone());
                 i += 2;
             }
-            "--var" if first == "sweep" => {
+            "--track" if first == "solve" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--track requires a value".to_string());
+                };
+                if solve_track.is_some() {
+                    return Err("--track given twice".to_string());
+                }
+                solve_track = Some(value.clone());
+                i += 2;
+            }
+            "--lo" | "--hi" | "--target" | "--tol" if first == "solve" => {
+                let flag = args[i].clone();
+                let Some(value) = args.get(i + 1) else {
+                    return Err(format!("{flag} requires a value"));
+                };
+                let parsed: f64 = value
+                    .parse()
+                    .map_err(|_| format!("invalid {flag} value {value}"))?;
+                if !parsed.is_finite() {
+                    return Err(format!("invalid {flag} value {value}"));
+                }
+                let slot = match flag.as_str() {
+                    "--lo" => &mut solve_lo,
+                    "--hi" => &mut solve_hi,
+                    "--target" => &mut solve_target,
+                    _ => &mut solve_tolerance,
+                };
+                if slot.is_some() {
+                    return Err(format!("{flag} given twice"));
+                }
+                *slot = Some(parsed);
+                i += 2;
+            }
+            "--evals" if first == "solve" => {
+                let Some(value) = args.get(i + 1) else {
+                    return Err("--evals requires a value".to_string());
+                };
+                if solve_evals.is_some() {
+                    return Err("--evals given twice".to_string());
+                }
+                solve_evals = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("invalid --evals value {value}"))?,
+                );
+                i += 2;
+            }
+            "--var" if first == "sweep" || first == "solve" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--var requires a value".to_string());
                 };
@@ -347,7 +420,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 sweep_values = Some(parsed);
                 i += 2;
             }
-            "--stat" if first == "assert" => {
+            "--stat" if first == "assert" || first == "solve" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--stat requires a value".to_string());
                 };
@@ -361,7 +434,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 });
                 i += 2;
             }
-            "--percentile" if first == "assert" => {
+            "--percentile" if first == "assert" || first == "solve" => {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--percentile requires a value".to_string());
                 };
@@ -420,7 +493,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 i += 2;
             }
             "--seed"
-                if first == "run" || first == "sweep" || first == "report" || first == "assert" =>
+                if first == "run"
+                    || first == "sweep"
+                    || first == "report"
+                    || first == "assert"
+                    || first == "solve" =>
             {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
@@ -462,6 +539,34 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             op,
             expected: assert_expected,
             tolerance: assert_tolerance.unwrap_or(0.0),
+            out: out_file,
+        });
+    }
+    if first == "solve" {
+        let (Some(variable), Some(track), Some(lo), Some(hi), Some(target)) = (
+            sweep_variable,
+            solve_track,
+            solve_lo,
+            solve_hi,
+            solve_target,
+        ) else {
+            return Err(
+                "solve requires --var NAME --track NAME --lo A --hi B --target T".to_string(),
+            );
+        };
+        return Ok(Command::Solve {
+            path: path.clone(),
+            scenario,
+            variable,
+            track,
+            lo,
+            hi,
+            target,
+            stat: assert_stat.unwrap_or(AssertStat::Mean),
+            percentile: assert_percentile.unwrap_or(50.0),
+            seed,
+            tolerance: solve_tolerance.unwrap_or(0.0),
+            evals: solve_evals.unwrap_or(24),
             out: out_file,
         });
     }
@@ -737,6 +842,45 @@ fn exact_command(
         "exact_success_probability": probability,
     })
     .to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    variable: &str,
+    track: &str,
+    lo: f64,
+    hi: f64,
+    target: f64,
+    stat: AssertStat,
+    percentile: f64,
+    seed: u64,
+    tolerance: f64,
+    evals: usize,
+    out: &Option<String>,
+) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let scenario = select_scenario(&project, scenario_id)?.clone();
+    let use_percentile = match stat {
+        AssertStat::Percentile => Some(percentile),
+        AssertStat::Mean => None,
+    };
+    let result = lootloop_api::solve_for_target(
+        &project,
+        &scenario,
+        variable,
+        track,
+        lo,
+        hi,
+        target,
+        use_percentile,
+        seed,
+        tolerance,
+        evals,
+    )
+    .map_err(map_core)?;
+    emit(out, result.to_string())
 }
 
 fn sweep_command(
@@ -1116,6 +1260,35 @@ fn main() -> ExitCode {
             seed,
             out,
         } => sweep_command(path, scenario, variable, values, *seed, out),
+        Command::Solve {
+            path,
+            scenario,
+            variable,
+            track,
+            lo,
+            hi,
+            target,
+            stat,
+            percentile,
+            seed,
+            tolerance,
+            evals,
+            out,
+        } => solve_command(
+            path,
+            scenario,
+            variable,
+            track,
+            *lo,
+            *hi,
+            *target,
+            *stat,
+            *percentile,
+            *seed,
+            *tolerance,
+            *evals,
+            out,
+        ),
         Command::Schema => {
             println!("{SCHEMA_V2}");
             return ExitCode::from(EXIT_OK);

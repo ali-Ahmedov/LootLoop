@@ -282,6 +282,141 @@ fn sanitize_variable_id(raw: &str, taken: &mut std::collections::HashSet<String>
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn solve_for_target(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    variable: &str,
+    track_variable: &str,
+    lo: f64,
+    hi: f64,
+    target: f64,
+    use_percentile: Option<f64>,
+    seed: u64,
+    tolerance: f64,
+    max_evals: usize,
+) -> Result<serde_json::Value> {
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+        return Err(CoreError::Validation(format!(
+            "solve bounds must be finite with lo < hi (got {lo}..{hi})"
+        )));
+    }
+    if !target.is_finite() || !tolerance.is_finite() || tolerance < 0.0 || max_evals < 3 {
+        return Err(CoreError::Validation(
+            "solve requires finite target, non-negative tolerance, and at least 3 evaluations"
+                .to_string(),
+        ));
+    }
+    let curves = curves_map(&project.curves)?;
+    let variable_def = project
+        .variables
+        .iter()
+        .find(|v| v.id == variable)
+        .ok_or_else(|| {
+            CoreError::Validation(format!("solve variable {variable} is not defined"))
+        })?;
+    if variable_def.role != lootloop_core::VarRole::Input {
+        return Err(CoreError::Validation(format!(
+            "solve variable {variable} must be an input variable"
+        )));
+    }
+    let evaluate = |value: f64| -> Result<(f64, Option<(f64, f64)>)> {
+        let mut trial = scenario.clone();
+        trial.track_variable = Some(track_variable.to_string());
+        trial
+            .inputs
+            .insert(variable.to_string(), FormulaValue::Num(value));
+        let mut rng = SeededRng::new(seed);
+        let result = run_scenario(
+            &project.sources,
+            &trial,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            &mut rng,
+        )?;
+        let statistic = match use_percentile {
+            Some(p) => percentile(&result.samples, p),
+            None => sample_mean(&result.samples),
+        }
+        .ok_or_else(|| {
+            CoreError::Validation(format!(
+                "solve produced no samples for tracked variable {track_variable}"
+            ))
+        })?;
+        Ok((
+            statistic,
+            lootloop_core::confidence_interval(&result.samples, 0.95),
+        ))
+    };
+    let (mut lo_value, _) = evaluate(lo)?;
+    let (mut hi_value, _) = evaluate(hi)?;
+    let mut evaluations = 2usize;
+    let bracketed =
+        (lo_value <= target && target <= hi_value) || (hi_value <= target && target <= lo_value);
+    if !bracketed {
+        return Err(CoreError::Validation(format!(
+            "target {target} not bracketed by [{lo_value}, {hi_value}] on [{lo}, {hi}]"
+        )));
+    }
+    let increasing = hi_value >= lo_value;
+    let (mut best_x, mut best_value, mut best_ci) =
+        if (lo_value - target).abs() <= (hi_value - target).abs() {
+            (lo, lo_value, None)
+        } else {
+            (hi, hi_value, None)
+        };
+    let mut a = lo;
+    let mut b = hi;
+    loop {
+        if evaluations >= max_evals || (best_value - target).abs() <= tolerance {
+            break;
+        }
+        let mid = a + (b - a) / 2.0;
+        if !mid.is_finite() || mid == a || mid == b {
+            break;
+        }
+        let (value, ci) = evaluate(mid)?;
+        evaluations += 1;
+        if (value - target).abs() < (best_value - target).abs() {
+            best_x = mid;
+            best_value = value;
+            best_ci = ci;
+        }
+        if increasing {
+            if value < target {
+                a = mid;
+                lo_value = value;
+            } else {
+                b = mid;
+                hi_value = value;
+            }
+        } else if value > target {
+            a = mid;
+            lo_value = value;
+        } else {
+            b = mid;
+            hi_value = value;
+        }
+        let _ = (lo_value, hi_value);
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "solve",
+        "variable": variable,
+        "track_variable": track_variable,
+        "value": best_x,
+        "target": target,
+        "target_achieved": best_value,
+        "tolerance": tolerance,
+        "within_tolerance": (best_value - target).abs() <= tolerance,
+        "evaluations": evaluations,
+        "seed": seed,
+        "bracket": [a, b],
+        "ci95": best_ci.map(|(lo, hi)| serde_json::json!([lo, hi])),
+    }))
+}
+
 pub fn run_preset_assertions(
     project: &ProjectV2,
     base_seed: u64,
@@ -1059,6 +1194,65 @@ mod tests {
                 "{label}: {rows:?}"
             );
         }
+    }
+
+    #[test]
+    fn solve_finds_rate_for_target_mean_hits() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "solve-test", "name": "Solve", "items": [], "categories": [],
+            "variables": [
+              {"id": "rate", "name": "Rate", "label": "Rate", "role": "input", "kind": "number", "default": 0.1},
+              {"id": "hits", "name": "Hits", "label": "Hits", "role": "state", "kind": "number", "default": 0}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "roll", "name": "Roll", "kind": "chance", "probability": "rate",
+               "outcomes": [{"id": "hit", "enabled": true, "condition": "success",
+                 "effects": [{"type": "add", "variable": "hits", "value": 1}]}]}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "run", "name": "Run", "source_id": "roll", "attempts": 200,
+               "track_variable": "hits", "stop_conditions": []}
+            ],
+            "assertions": []
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        let solved = solve_for_target(
+            &project,
+            &project.scenarios[0],
+            "rate",
+            "hits",
+            0.0,
+            1.0,
+            30.0,
+            None,
+            7,
+            1.5,
+            40,
+        )
+        .unwrap();
+        assert_eq!(solved["within_tolerance"], serde_json::json!(true));
+        let value = solved["value"].as_f64().unwrap();
+        assert!((0.2..=0.4).contains(&value), "value {value}");
+        assert!(solved["evaluations"].as_u64().unwrap() >= 3);
+        let unbracketed = solve_for_target(
+            &project,
+            &project.scenarios[0],
+            "rate",
+            "hits",
+            0.0,
+            1.0,
+            10_000.0,
+            None,
+            7,
+            1.5,
+            40,
+        );
+        assert!(unbracketed.is_err());
     }
 
     #[test]

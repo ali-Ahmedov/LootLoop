@@ -101,6 +101,70 @@ pub fn stderr_mean(samples: &[f64]) -> Option<f64> {
     stddev(samples).map(|sd| sd / (finite_count as f64).sqrt())
 }
 
+#[allow(clippy::excessive_precision)]
+fn normsinv(p: f64) -> f64 {
+    if !(0.0..1.0).contains(&p) {
+        return f64::NAN;
+    }
+    let a = [
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285984469534e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    ];
+    let b = [
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    ];
+    let c = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    ];
+    let d = [
+        7.784695709041462e-03,
+        3.224671290700398e-01,
+        2.445134137142996e00,
+        3.754408661907416e00,
+    ];
+    let p_low = 0.02425;
+    if p < p_low {
+        let q = (-2.0 * p.ln()).sqrt();
+        return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
+            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+    }
+    if p > 1.0 - p_low {
+        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
+            / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+    }
+    let q = p - 0.5;
+    let r = q * q;
+    (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
+        / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+}
+
+pub fn confidence_interval(samples: &[f64], level: f64) -> Option<(f64, f64)> {
+    if !(0.0..1.0).contains(&level) {
+        return None;
+    }
+    let mean_value = mean(samples)?;
+    let stderr = stderr_mean(samples)?;
+    let z = normsinv(0.5 + level / 2.0);
+    if !z.is_finite() {
+        return None;
+    }
+    Some((mean_value - z * stderr, mean_value + z * stderr))
+}
+
 pub fn mean(samples: &[f64]) -> Option<f64> {
     let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
@@ -133,6 +197,19 @@ mod tests {
         assert_eq!(percentile(&[1.0], f64::NAN), None);
         assert_eq!(mean(&[]), None);
         assert_eq!(mean(&[2.0, 4.0]), Some(3.0));
+    }
+
+    #[test]
+    fn confidence_interval_known_values() {
+        let samples: Vec<f64> = (0..=100).map(|v| v as f64).collect();
+        let (lo, hi) = confidence_interval(&samples, 0.95).unwrap();
+        assert!((lo - 44.16).abs() < 0.6, "lo {lo}");
+        assert!((hi - 55.84).abs() < 0.6, "hi {hi}");
+        assert!(lo < 50.0 && hi > 50.0);
+        let (lo99, hi99) = confidence_interval(&samples, 0.99).unwrap();
+        assert!(lo99 < lo && hi99 > hi);
+        assert_eq!(confidence_interval(&samples, 1.0), None);
+        assert_eq!(confidence_interval(&[1.0], 0.95), None);
     }
 
     #[test]
