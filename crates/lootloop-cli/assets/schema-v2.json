@@ -336,6 +336,7 @@
         "track_variable": { "type": "string" },
         "stop_conditions": { "type": "array", "items": { "$ref": "#/$defs/stopCondition" } },
         "time_step": { "$ref": "#/$defs/formulaOrValue" },
+        "track_events": { "type": "boolean" },
         "events": {
           "type": "array",
           "items": {

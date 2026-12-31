@@ -51,6 +51,17 @@ pub struct ScenarioDef {
     pub time_step: Option<FormulaOrValue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<ScheduledEventDef>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub track_events: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraceEntry {
+    pub attempt: u64,
+    pub source_id: String,
+    pub success: bool,
+    pub skipped: bool,
+    pub grants: Vec<(String, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +80,7 @@ pub struct RunResult {
     pub attempts_done: u64,
     pub grants_total: std::collections::BTreeMap<String, f64>,
     pub inventory: std::collections::BTreeMap<String, f64>,
+    pub trace: Vec<TraceEntry>,
     pub final_state: std::collections::BTreeMap<String, Value>,
     pub stopped_by: Option<String>,
     pub samples: Vec<f64>,
@@ -332,7 +344,9 @@ fn run_scenario_inner(
         let mut samples = Vec::new();
         let mut final_state = std::collections::BTreeMap::new();
         let mut inventory = std::collections::BTreeMap::new();
+        let mut trace: Vec<TraceEntry> = Vec::new();
         for result in results {
+            trace.extend(result.trace.clone());
             attempts_done += result.attempts_done;
             for (item, quantity) in &result.grants_total {
                 *grants_total.entry(item.clone()).or_insert(0.0) += quantity;
@@ -348,6 +362,7 @@ fn run_scenario_inner(
                         attempts_done,
                         grants_total,
                         inventory,
+                        trace,
                         final_state,
                         stopped_by: Some("cancelled".to_string()),
                         samples,
@@ -360,6 +375,7 @@ fn run_scenario_inner(
             attempts_done,
             grants_total,
             inventory,
+            trace,
             final_state,
             stopped_by: None,
             samples,
@@ -470,6 +486,7 @@ fn run_scenario_inner(
     let mut grants_total: HashMap<String, f64> = HashMap::new();
     let mut samples: Vec<f64> = Vec::new();
     let mut attempts_done: u64 = 0;
+    let mut trace: Vec<TraceEntry> = Vec::new();
     let stopped_by: Option<String>;
     let root_seed = rng.seed();
     let mut stream_counters: HashMap<String, u64> = HashMap::new();
@@ -561,6 +578,15 @@ fn run_scenario_inner(
             for (item, qty) in &outcome.grants {
                 *grants_total.entry(item.clone()).or_insert(0.0) += qty;
             }
+            if scenario.track_events && trace.len() < 100_000 {
+                trace.push(TraceEntry {
+                    attempt: attempts_done,
+                    source_id: event.source_id.clone(),
+                    success: outcome.success,
+                    skipped: outcome.skipped,
+                    grants: outcome.grants.clone(),
+                });
+            }
             let fires = event_fires.entry(event.id.clone()).or_insert(0);
             *fires += 1;
             if let Some((every, max_fires)) = event_defs.get(&event.id).cloned()
@@ -612,6 +638,15 @@ fn run_scenario_inner(
         current_time += time_step_value;
         for (item, qty) in &outcome.grants {
             *grants_total.entry(item.clone()).or_insert(0.0) += qty;
+        }
+        if scenario.track_events && trace.len() < 100_000 {
+            trace.push(TraceEntry {
+                attempt: attempts_done,
+                source_id: scenario.source_id.clone(),
+                success: outcome.success,
+                skipped: outcome.skipped,
+                grants: outcome.grants.clone(),
+            });
         }
 
         {
@@ -726,6 +761,7 @@ fn run_scenario_inner(
         attempts_done,
         grants_total: grants_total.into_iter().collect(),
         inventory,
+        trace,
         final_state: state.into_iter().collect(),
         stopped_by,
         samples,
@@ -1134,6 +1170,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         for seed in [1u64, 2, 3, 99] {
             let mut rng = SeededRng::new(seed);
@@ -1190,6 +1227,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1225,6 +1263,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1256,6 +1295,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         assert!(
@@ -1302,6 +1342,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1353,6 +1394,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let values = vec![Value::Num(0.0), Value::Num(1.0)];
         let rows = run_sweep(
@@ -1396,6 +1438,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         for variable in ["xp", "double_p", "missing"] {
             let spec = SweepSpec {
@@ -1435,6 +1478,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let first = run_repeated(
             &[chance_source(0.5)],
@@ -1494,6 +1538,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1534,6 +1579,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1580,6 +1626,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1614,6 +1661,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let preset = AtomicBool::new(true);
         let mut rng = SeededRng::new(1);
@@ -1723,6 +1771,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result =
@@ -1753,6 +1802,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -1821,6 +1871,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let steps = vec![
             ActivityStep {
@@ -1925,6 +1976,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(
@@ -2017,6 +2069,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut hunt = chance_source(1.0);
         hunt.id = "hunt".to_string();
@@ -2101,6 +2154,7 @@ mod tests {
             attempts_per_hour: None,
             stop_conditions: vec![],
             steps: vec![],
+            track_events: false,
             time_step: Some(FormulaOrValue::literal(2.0)),
             events: vec![ScheduledEventDef {
                 id: "bonus-tick".to_string(),
@@ -2125,6 +2179,56 @@ mod tests {
     }
 
     #[test]
+    fn trace_records_attempts_when_enabled() {
+        let scenario = ScenarioDef {
+            id: "traced".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(3.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: None,
+            events: vec![],
+            track_events: true,
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.5)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(result.trace.len(), 3);
+        assert_eq!(result.trace[0].attempt, 1);
+        assert_eq!(result.trace[2].attempt, 3);
+        assert_eq!(result.trace[0].source_id, "roll");
+
+        let untraced = ScenarioDef {
+            track_events: false,
+            ..scenario.clone()
+        };
+        let mut rng = SeededRng::new(1);
+        let result = run_scenario(
+            &[chance_source(0.5)],
+            &untraced,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert!(result.trace.is_empty());
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),
@@ -2140,6 +2244,7 @@ mod tests {
             steps: vec![],
             time_step: None,
             events: vec![],
+            track_events: false,
         };
         let mut rng = SeededRng::new(1);
         let result = run_scenario(

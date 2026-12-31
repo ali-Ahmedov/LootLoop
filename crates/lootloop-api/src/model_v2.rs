@@ -170,7 +170,7 @@ fn scenario_report_inner(
             },
         })
     };
-    Ok(serde_json::json!({
+    let mut report = serde_json::json!({
         "project": project.id,
         "scenario": scenario.id,
         "source": scenario.source_id,
@@ -182,7 +182,30 @@ fn scenario_report_inner(
         "inventory": result.inventory,
         "final_state": final_state,
         "samples": samples,
-    }))
+    });
+    if scenario.track_events {
+        report["trace"] = serde_json::json!(
+            result
+                .trace
+                .iter()
+                .map(|entry| {
+                    let mut grants: std::collections::BTreeMap<&String, f64> =
+                        std::collections::BTreeMap::new();
+                    for (item, qty) in &entry.grants {
+                        *grants.entry(item).or_insert(0.0) += qty;
+                    }
+                    serde_json::json!({
+                        "attempt": entry.attempt,
+                        "source_id": entry.source_id,
+                        "success": entry.success,
+                        "skipped": entry.skipped,
+                        "grants": grants,
+                    })
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(report)
 }
 
 pub fn scenario_report_multi(

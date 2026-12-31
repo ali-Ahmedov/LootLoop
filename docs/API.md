@@ -177,6 +177,9 @@ Stop conditions end a run early: `{kind: "attempts", count}`,
 resolve on read), `{kind: "item_obtained", item, quantity}`.
 `track_variable` records that variable's numeric value after every
 attempt (the sample series behind report statistics and charts).
+`track_events: true` additionally records a per-attempt trace
+(attempt, source, success/skipped, grants; capped at 100,000
+entries) in `run`/`report` output under `trace`.
 
 ## entities (collections)
 

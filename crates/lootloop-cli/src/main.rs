@@ -825,7 +825,7 @@ fn run_command(
             )
         })
         .collect();
-    let json = serde_json::json!({
+    let mut payload = serde_json::json!({
         "ok": !cancelled,
         "cancelled": cancelled,
         "command": "run",
@@ -837,8 +837,30 @@ fn run_command(
         "inventory": result.inventory,
         "final_state": final_state,
         "samples": samples_json,
-    })
-    .to_string();
+    });
+    if scenario.track_events {
+        payload["trace"] = serde_json::json!(
+            result
+                .trace
+                .iter()
+                .map(|entry| {
+                    let mut grants: std::collections::BTreeMap<&String, f64> =
+                        std::collections::BTreeMap::new();
+                    for (item, qty) in &entry.grants {
+                        *grants.entry(item).or_insert(0.0) += qty;
+                    }
+                    serde_json::json!({
+                        "attempt": entry.attempt,
+                        "source_id": entry.source_id,
+                        "success": entry.success,
+                        "skipped": entry.skipped,
+                        "grants": grants,
+                    })
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    let json = payload.to_string();
     if cancelled {
         return match emit(out, json.clone()) {
             Ok(_) => Err((EXIT_CANCELLED, json)),
