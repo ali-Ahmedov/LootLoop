@@ -105,6 +105,8 @@ pub struct SubsystemDef {
     pub scenario_id: String,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub outputs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

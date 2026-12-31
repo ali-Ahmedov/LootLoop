@@ -149,6 +149,28 @@ mod tests {
     }
 
     #[test]
+    fn pop_order_is_sorted_by_time_then_insertion() {
+        for seed in 0..20u64 {
+            let mut rng = crate::rng::SeededRng::new(seed);
+            let mut s = Scheduler::new();
+            for i in 0..50 {
+                let at = (rng.next_u64() % 10) as f64;
+                s.schedule(at, &format!("e{i}"), "src").unwrap();
+            }
+            let mut previous: Option<(f64, u64)> = None;
+            while let Some(event) = s.pop_due(f64::INFINITY) {
+                if let Some((pt, ps)) = previous {
+                    assert!(
+                        event.time > pt || (event.time == pt && event.seq > ps),
+                        "order violated at seed {seed}"
+                    );
+                }
+                previous = Some((event.time, event.seq));
+            }
+        }
+    }
+
+    #[test]
     fn recurring_reschedule_uses_scheduled_time() {
         let mut s = Scheduler::new();
         s.schedule(2.0, "tick", "src").unwrap();

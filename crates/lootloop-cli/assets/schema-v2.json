@@ -45,7 +45,8 @@
             "properties": {
               "id": { "type": "string" },
               "scenario_id": { "type": "string" },
-              "requires": { "type": "array", "items": { "type": "string" } }
+              "requires": { "type": "array", "items": { "type": "string" } },
+              "outputs": { "type": "array", "items": { "type": "string" } }
             }
           }
         }

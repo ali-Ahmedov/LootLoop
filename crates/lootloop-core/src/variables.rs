@@ -1461,6 +1461,46 @@ mod tests {
     }
 
     #[test]
+    fn aggregates_are_order_independent_and_fresh() {
+        let mut total = VariableDef::derived("total", VarKind::Number, "0");
+        total.formula = None;
+        total.aggregate = Some(AggregateSpec {
+            entity: "customer".to_string(),
+            property: "spending".to_string(),
+            op: AggregateOp::Sum,
+            filter_property: None,
+            filter_value: None,
+        });
+        let mk = |order: &[f64]| {
+            EntityRuntime::new(
+                HashMap::new(),
+                [(
+                    "customer".to_string(),
+                    order
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            (
+                                format!("c{i}"),
+                                HashMap::from([("spending".to_string(), Value::Num(*v))]),
+                            )
+                        })
+                        .collect(),
+                )]
+                .into_iter()
+                .collect(),
+            )
+        };
+        let forward = ctx(vec![total.clone()], &[]).with_entities(mk(&[1.5, 2.25, 100.0, 0.75]));
+        let reversed = ctx(vec![total], &[]).with_entities(mk(&[0.75, 100.0, 2.25, 1.5]));
+        assert_eq!(
+            forward.resolve("total").unwrap(),
+            reversed.resolve("total").unwrap()
+        );
+        assert_eq!(forward.resolve("total").unwrap(), Value::Num(104.5));
+    }
+
+    #[test]
     fn validate_enforces_bounds_options_duplicates_and_cycles() {
         let mut bounded = VariableDef::input("level", VarKind::Number, Value::Num(99.0));
         bounded.min = Some(FormulaOrValue::literal(1.0));

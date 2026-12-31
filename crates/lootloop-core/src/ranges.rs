@@ -284,6 +284,45 @@ mod tests {
     }
 
     #[test]
+    fn distribution_tails_match_theory() {
+        let mut rng = SeededRng::new(21);
+        let trials = 40_000;
+        let tail = (0..trials)
+            .filter(|_| roll_normal(0.0, 1.0, &mut rng).unwrap().abs() > 3.0)
+            .count() as f64
+            / trials as f64;
+        assert!((0.001..=0.005).contains(&tail), "normal tail {tail}");
+
+        let mut rng = SeededRng::new(22);
+        let zeros = (0..trials)
+            .filter(|_| roll_poisson(2.0, &mut rng).unwrap() == 0)
+            .count() as f64
+            / trials as f64;
+        assert!((0.12..=0.15).contains(&zeros), "poisson P(0) {zeros}");
+
+        let mut rng = SeededRng::new(23);
+        let mut values: Vec<f64> = (0..trials)
+            .map(|_| roll_exponential(2.0, &mut rng).unwrap())
+            .collect();
+        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = values[trials / 2];
+        assert!(
+            (0.32..=0.37).contains(&median),
+            "exponential median {median}"
+        );
+
+        let mut rng = SeededRng::new(24);
+        let first_try = (0..trials)
+            .filter(|_| roll_geometric(0.25, &mut rng).unwrap() == 0)
+            .count() as f64
+            / trials as f64;
+        assert!(
+            (0.23..=0.27).contains(&first_try),
+            "geometric P(0) {first_try}"
+        );
+    }
+
+    #[test]
     fn invalid_inputs_rejected() {
         let mut rng = SeededRng::new(1);
         assert!(roll_chance(-0.1, &mut rng).is_err());

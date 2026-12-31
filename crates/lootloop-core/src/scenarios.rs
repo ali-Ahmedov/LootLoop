@@ -2727,6 +2727,118 @@ mod tests {
     }
 
     #[test]
+    fn transfer_conserves_and_is_atomic() {
+        let mut source = chance_source(1.0);
+        source.id = "move".to_string();
+        source.outcomes = vec![crate::sources::OutcomeDef {
+            id: "shift".to_string(),
+            enabled: true,
+            condition: Some("success".to_string()),
+            item_id: None,
+            weight: None,
+            probability: None,
+            quantity: None,
+            effects: vec![Effect::Transfer {
+                from: "warehouse".to_string(),
+                to: "shop".to_string(),
+                amount: FormulaOrValue::Formula("amt".to_string()),
+            }],
+        }];
+        let defs = vec![
+            VariableDef::state("warehouse", VarKind::Number, Value::Num(10.0)),
+            VariableDef::state("shop", VarKind::Number, Value::Num(0.0)),
+            VariableDef::state("amt", VarKind::Number, Value::Num(0.0)),
+        ];
+        let ctx = EvalContext::new(defs.clone(), HashMap::new(), HashMap::new());
+        let mut rng = SeededRng::new(99);
+        for _ in 0..200 {
+            let amount = (rng.next_u64() % 15) as f64;
+            let mut state: HashMap<String, Value> = [
+                ("warehouse".to_string(), Value::Num(10.0)),
+                ("shop".to_string(), Value::Num(0.0)),
+                ("amt".to_string(), Value::Num(amount)),
+            ]
+            .into_iter()
+            .collect();
+            let mut inventory = std::collections::BTreeMap::new();
+            let mut counters: HashMap<String, u64> = HashMap::new();
+            let result = crate::sources::attempt_source(
+                &[source.clone()],
+                "move",
+                &ctx,
+                &mut state,
+                &mut rng,
+                &mut inventory,
+                &mut counters,
+                99,
+            );
+            let warehouse = state["warehouse"].as_num().unwrap();
+            let shop = state["shop"].as_num().unwrap();
+            if amount <= 10.0 {
+                assert!(result.is_ok());
+                assert!(((warehouse + shop) - 10.0).abs() < 1e-9);
+                assert_eq!(shop, amount);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(warehouse, 10.0);
+                assert_eq!(shop, 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn unused_definitions_do_not_change_results() {
+        let scenario = ScenarioDef {
+            id: "meta".to_string(),
+            name: String::new(),
+            source_id: "roll".to_string(),
+            profile_id: None,
+            inputs: HashMap::new(),
+            track_variable: None,
+            attempts: Some(FormulaOrValue::literal(10.0)),
+            hours: None,
+            attempts_per_hour: None,
+            stop_conditions: vec![],
+            steps: vec![],
+            time_step: None,
+            track_events: false,
+            invariants: vec![],
+            track_variables: vec![],
+            clock_domain: None,
+            events: vec![],
+        };
+        let mut rng = SeededRng::new(5);
+        let plain = run_scenario(
+            &[chance_source(0.5)],
+            &scenario,
+            &[],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        let mut extra_source = chance_source(0.9);
+        extra_source.id = "unused".to_string();
+        let mut rng = SeededRng::new(5);
+        let with_extra = run_scenario(
+            &[chance_source(0.5), extra_source],
+            &scenario,
+            &[VariableDef::input(
+                "unused_var",
+                VarKind::Number,
+                Value::Num(3.0),
+            )],
+            &[],
+            HashMap::new(),
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(plain.attempts_done, with_extra.attempts_done);
+        assert_eq!(plain.grants_total, with_extra.grants_total);
+        assert_eq!(plain.final_state, with_extra.final_state);
+    }
+
+    #[test]
     fn hours_duration_converts_to_attempts() {
         let scenario = ScenarioDef {
             id: "hours-run".to_string(),

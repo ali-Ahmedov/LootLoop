@@ -656,6 +656,66 @@ pub fn run_until_stable(
     }))
 }
 
+pub fn rare_event_estimate(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    variable: &str,
+    threshold: f64,
+    trials: u64,
+    seed: u64,
+) -> Result<serde_json::Value> {
+    if trials == 0 || trials > 1_000_000 {
+        return Err(CoreError::Validation(
+            "rare_event_estimate requires 1..=1000000 trials".to_string(),
+        ));
+    }
+    if !threshold.is_finite() {
+        return Err(CoreError::Validation(
+            "rare_event_estimate threshold must be finite".to_string(),
+        ));
+    }
+    let curves = curves_map(&project.curves)?;
+    let entities = project_entities(project);
+    let mut successes: u64 = 0;
+    for index in 0..trials {
+        let mut rng = SeededRng::new(seed.wrapping_add(index));
+        let result = lootloop_core::run_scenario_with_entities(
+            &project.sources,
+            scenario,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            entities.clone(),
+            &mut rng,
+        )?;
+        let value = result
+            .final_state
+            .get(variable)
+            .and_then(|v| v.as_num())
+            .ok_or_else(|| {
+                CoreError::Validation(format!(
+                    "rare_event_estimate variable {variable} has no numeric final state"
+                ))
+            })?;
+        if value >= threshold {
+            successes += 1;
+        }
+    }
+    let rate = successes as f64 / trials as f64;
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "rare_event_estimate",
+        "variable": variable,
+        "threshold": threshold,
+        "trials": trials,
+        "successes": successes,
+        "rate": rate,
+        "wilson95": lootloop_core::wilson_interval(successes, trials, 0.95),
+        "method": "Wilson score interval on Bernoulli run outcomes; prefer exact enumeration where supported",
+        "seed": seed,
+    }))
+}
+
 pub fn run_preset_assertions(
     project: &ProjectV2,
     base_seed: u64,
@@ -1172,6 +1232,14 @@ fn validate_subsystems(project: &ProjectV2) -> Result<()> {
                 "project.subsystems[{i}].scenario_id: subsystem {} references unknown scenario {}",
                 subsystem.id, subsystem.scenario_id
             )));
+        }
+        for output in &subsystem.outputs {
+            if !project.variables.iter().any(|v| &v.id == output) {
+                return Err(CoreError::Validation(format!(
+                    "project.subsystems[{i}].outputs: subsystem {} declares unknown output variable {output}",
+                    subsystem.id
+                )));
+            }
         }
         for required in &subsystem.requires {
             match project.variables.iter().find(|v| &v.id == required) {
@@ -1940,6 +2008,39 @@ mod tests {
     }
 
     #[test]
+    fn rare_event_estimate_reports_wilson_interval() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "rare-test", "name": "Rare", "items": [], "categories": [],
+            "variables": [
+              {"id": "hits", "name": "Hits", "label": "Hits", "role": "state", "kind": "number", "default": 0}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "roll", "name": "Roll", "kind": "chance", "probability": 0.5,
+               "outcomes": [{"id": "hit", "enabled": true, "condition": "success",
+                 "effects": [{"type": "add", "variable": "hits", "value": 1}]}]}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "run", "name": "Run", "source_id": "roll", "attempts": 1,
+               "stop_conditions": []}
+            ],
+            "assertions": []
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        let estimate =
+            rare_event_estimate(&project, &project.scenarios[0], "hits", 1.0, 400, 7).unwrap();
+        assert_eq!(estimate["trials"], serde_json::json!(400));
+        let rate = estimate["rate"].as_f64().unwrap();
+        assert!((0.4..=0.6).contains(&rate), "rate {rate}");
+        let wilson = estimate["wilson95"].as_array().unwrap();
+        assert!(wilson[0].as_f64().unwrap() < 0.5 && wilson[1].as_f64().unwrap() > 0.5);
+    }
+
+    #[test]
     fn classify_levels_are_honest() {
         let project = parse_project_v2(RPG_PRESET).unwrap();
         let classified = classify_project(&project).unwrap();
@@ -1965,12 +2066,20 @@ mod tests {
             id: "grind-sub".to_string(),
             scenario_id: "grind".to_string(),
             requires: vec!["level".to_string()],
+            outputs: vec!["xp".to_string()],
         });
         let classified = classify_project(&contracted).unwrap();
         assert_eq!(
             classified["levels"]["CONTRACTS_VALID"]["passed"],
             serde_json::json!(true)
         );
+        contracted.subsystems[0].outputs = vec!["nope".to_string()];
+        let classified = classify_project(&contracted).unwrap();
+        assert_eq!(
+            classified["levels"]["CONTRACTS_VALID"]["passed"],
+            serde_json::json!(false)
+        );
+        contracted.subsystems[0].outputs = vec![];
         contracted.subsystems[0].requires = vec!["xp".to_string()];
         let classified = classify_project(&contracted).unwrap();
         assert_eq!(

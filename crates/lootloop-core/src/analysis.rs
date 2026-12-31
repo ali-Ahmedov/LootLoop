@@ -289,6 +289,30 @@ pub fn mean_is_stable(samples: &[f64], relative_tolerance: f64) -> bool {
     stderr / mean_value.abs() <= relative_tolerance
 }
 
+pub fn distribution_stable(a: &[f64], b: &[f64], relative_tolerance: f64) -> bool {
+    if !relative_tolerance.is_finite() || relative_tolerance < 0.0 {
+        return false;
+    }
+    let (Some(a_p10), Some(a_p50), Some(a_p90)) = (
+        percentile(a, 10.0),
+        percentile(a, 50.0),
+        percentile(a, 90.0),
+    ) else {
+        return false;
+    };
+    let (Some(b_p10), Some(b_p50), Some(b_p90)) = (
+        percentile(b, 10.0),
+        percentile(b, 50.0),
+        percentile(b, 90.0),
+    ) else {
+        return false;
+    };
+    let scale = (a_p90 - a_p10).abs().max((b_p90 - b_p10).abs()).max(1e-12);
+    (a_p10 - b_p10).abs() <= relative_tolerance * scale
+        && (a_p50 - b_p50).abs() <= relative_tolerance * scale
+        && (a_p90 - b_p90).abs() <= relative_tolerance * scale
+}
+
 pub fn mean(samples: &[f64]) -> Option<f64> {
     let finite: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
     if finite.is_empty() {
@@ -363,6 +387,16 @@ mod tests {
         assert!(mean_is_stable(&vec![10.0; 100], 0.01));
         assert!(!mean_is_stable(&samples, 0.001));
         assert!(!mean_is_stable(&samples, -1.0));
+    }
+
+    #[test]
+    fn distribution_stability_detects_drift() {
+        let a: Vec<f64> = (0..=100).map(|v| v as f64).collect();
+        let shifted: Vec<f64> = a.iter().map(|v| v + 20.0).collect();
+        assert!(distribution_stable(&a, &a, 0.01));
+        assert!(!distribution_stable(&a, &shifted, 0.01));
+        assert!(distribution_stable(&a, &shifted, 1.0));
+        assert!(!distribution_stable(&a, &shifted, -1.0));
     }
 
     #[test]

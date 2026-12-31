@@ -242,6 +242,20 @@ role `input`. `lootloop-cli classify` reports
 scenarios; scenario `inputs` override profile inputs, which
 override variable defaults.
 
+## Numerical policy
+
+All arithmetic is IEEE-754 `f64`. Summary statistics use naive
+in-order summation (declaration/attempt order — deterministic,
+not Kahan-compensated); long accumulations may drift in the last
+ulp, which is why comparisons use MC tolerances (§8 of the spec),
+never bitwise equality on floats. Overflow, NaN, and infinities
+are errors, never silently propagated: formula evaluation rejects
+non-finite intermediates, effect results must stay finite, and
+distribution parameters are range-validated. Division by zero is
+a structured error. Rounding is round-half-away-from-zero
+(`round`), applied only where authored — curves and formulas do
+not round implicitly (round last).
+
 ## Determinism and exactness
 
 Same v2 file + same seed + same engine major version ⇒ identical
