@@ -52,6 +52,7 @@ lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--o
 lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]
 lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]
+lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE]
 lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]
 lootloop-cli validate <project.v2.json>

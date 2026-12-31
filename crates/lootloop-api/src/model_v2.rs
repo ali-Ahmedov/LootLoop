@@ -439,6 +439,106 @@ pub fn solve_for_target(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn pareto_frontier(
+    project: &ProjectV2,
+    scenario: &ScenarioDef,
+    variable1: &str,
+    values1: &[f64],
+    variable2: &str,
+    values2: &[f64],
+    track1: &str,
+    track2: &str,
+    seed: u64,
+) -> Result<serde_json::Value> {
+    if values1.is_empty() || values2.is_empty() {
+        return Err(CoreError::Validation(
+            "pareto requires at least one value per variable".to_string(),
+        ));
+    }
+    for variable in [variable1, variable2] {
+        let def = project
+            .variables
+            .iter()
+            .find(|v| v.id == variable)
+            .ok_or_else(|| {
+                CoreError::Validation(format!("pareto variable {variable} is not defined"))
+            })?;
+        if def.role != lootloop_core::VarRole::Input {
+            return Err(CoreError::Validation(format!(
+                "pareto variable {variable} must be an input variable"
+            )));
+        }
+    }
+    let curves = curves_map(&project.curves)?;
+    let entities = project_entities(project);
+    let evaluate = |v1: f64, v2: f64, track: &str| -> Result<f64> {
+        let mut trial = scenario.clone();
+        trial.track_variable = Some(track.to_string());
+        trial
+            .inputs
+            .insert(variable1.to_string(), FormulaValue::Num(v1));
+        trial
+            .inputs
+            .insert(variable2.to_string(), FormulaValue::Num(v2));
+        let mut rng = SeededRng::new(seed);
+        let result = lootloop_core::run_scenario_with_entities(
+            &project.sources,
+            &trial,
+            &project.variables,
+            &project.profiles,
+            curves.clone(),
+            entities.clone(),
+            &mut rng,
+        )?;
+        sample_mean(&result.samples).ok_or_else(|| {
+            CoreError::Validation(format!(
+                "pareto produced no samples for tracked variable {track}"
+            ))
+        })
+    };
+    let dominates =
+        |a: (f64, f64), b: (f64, f64)| a.0 >= b.0 && a.1 >= b.1 && (a.0 > b.0 || a.1 > b.1);
+    let mut points: Vec<serde_json::Value> = Vec::new();
+    let mut objectives: Vec<(f64, f64, usize, usize)> = Vec::new();
+    for (i, v1) in values1.iter().enumerate() {
+        for (j, v2) in values2.iter().enumerate() {
+            let obj1 = evaluate(*v1, *v2, track1)?;
+            let obj2 = evaluate(*v1, *v2, track2)?;
+            objectives.push((obj1, obj2, i, j));
+        }
+    }
+    let frontier: Vec<usize> = objectives
+        .iter()
+        .enumerate()
+        .filter(|(index, (o1, o2, _, _))| {
+            !objectives
+                .iter()
+                .enumerate()
+                .any(|(other_index, (p1, p2, _, _))| {
+                    other_index != *index && dominates((*p1, *p2), (*o1, *o2))
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    for (index, (obj1, obj2, i, j)) in objectives.iter().enumerate() {
+        points.push(serde_json::json!({
+            "index": index,
+            "values": { variable1: values1[*i], variable2: values2[*j] },
+            "objectives": [obj1, obj2],
+            "pareto": frontier.contains(&index),
+        }));
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "command": "pareto",
+        "direction": "maximize both objectives",
+        "seed": seed,
+        "points": points,
+        "frontier": frontier,
+    }))
+}
+
 pub fn run_preset_assertions(
     project: &ProjectV2,
     base_seed: u64,
@@ -1503,6 +1603,53 @@ mod tests {
             40,
         );
         assert!(unbracketed.is_err());
+    }
+
+    #[test]
+    fn pareto_frontier_finds_dominating_corner() {
+        let text = r#"{
+          "schema_version": 2,
+          "project": {
+            "id": "pareto-test", "name": "Pareto", "items": [], "categories": [],
+            "variables": [
+              {"id": "rate", "name": "Rate", "label": "Rate", "role": "input", "kind": "number", "default": 0},
+              {"id": "bonus", "name": "Bonus", "label": "Bonus", "role": "input", "kind": "number", "default": 0},
+              {"id": "hits", "name": "Hits", "label": "Hits", "role": "state", "kind": "number", "default": 0},
+              {"id": "score", "name": "Score", "label": "Score", "role": "state", "kind": "number", "default": 0}
+            ],
+            "curves": [],
+            "sources": [
+              {"id": "roll", "name": "Roll", "kind": "chance", "probability": "rate",
+               "outcomes": [{"id": "hit", "enabled": true, "condition": "success",
+                 "effects": [{"type": "add", "variable": "hits", "value": 1},
+                             {"type": "add", "variable": "score", "value": "bonus"}]}]}
+            ],
+            "profiles": [],
+            "scenarios": [
+              {"id": "run", "name": "Run", "source_id": "roll", "attempts": 50,
+               "track_variable": "hits", "stop_conditions": []}
+            ],
+            "assertions": []
+          }
+        }"#;
+        let project = parse_project_v2(text).unwrap();
+        let result = pareto_frontier(
+            &project,
+            &project.scenarios[0],
+            "rate",
+            &[0.0, 1.0],
+            "bonus",
+            &[0.0, 10.0],
+            "hits",
+            "score",
+            7,
+        )
+        .unwrap();
+        let frontier = result["frontier"].as_array().unwrap();
+        assert_eq!(frontier.len(), 1, "frontier: {result}");
+        let point = &result["points"][frontier[0].as_u64().unwrap() as usize];
+        assert_eq!(point["values"]["rate"], serde_json::json!(1.0));
+        assert_eq!(point["values"]["bonus"], serde_json::json!(10.0));
     }
 
     #[test]

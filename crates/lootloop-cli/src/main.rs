@@ -54,7 +54,7 @@ fn map_core(error: lootloop_core::CoreError) -> (u8, String) {
 }
 const DEFAULT_SEED: u64 = 42;
 
-const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
+const USAGE: &str = "usage:\n  lootloop-cli run <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli report <project.v2.json> [--scenario ID] [--seed N] [--runs N] [--out FILE]\n  lootloop-cli exact <project.v2.json> [--scenario ID] [--item ITEM_ID] [--expected | --attempts]\n  lootloop-cli sweep <project.v2.json> --var NAME --values V1,V2,... [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli solve <project.v2.json> --var NAME --track NAME --lo A --hi B --target T [--stat percentile|mean] [--percentile P] [--tol T] [--evals N] [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli pareto <project.v2.json> --var1 NAME --values1 V1,V2,... --var2 NAME --values2 V1,V2,... --track1 NAME --track2 NAME [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli assert <project.v2.json> [--scenario ID] [--seed N] [--stat percentile|mean] [--percentile P] [--op at-least|at-most|near --expected X] [--tolerance T] [--out FILE] (without --op/--expected, runs the project's bundled assertions)\n  lootloop-cli compare <a.v2.json> <b.v2.json> [--scenario ID] [--seed N] [--out FILE]\n  lootloop-cli validate <project.v2.json>\n  lootloop-cli classify <project.v2.json>\n  lootloop-cli migrate <project.v1.json> [--out FILE]\n  lootloop-cli schema\n  lootloop-cli --version\n  lootloop-cli --help\n  (any command may add --json-errors for machine-readable errors)";
 
 const SCHEMA_V2: &str = include_str!("../assets/schema-v2.json");
 
@@ -108,6 +108,18 @@ enum Command {
         seed: u64,
         tolerance: f64,
         evals: usize,
+        out: Option<String>,
+    },
+    Pareto {
+        path: String,
+        scenario: Option<String>,
+        variable1: String,
+        values1: Vec<f64>,
+        variable2: String,
+        values2: Vec<f64>,
+        track1: String,
+        track2: String,
+        seed: u64,
         out: Option<String>,
     },
     Report {
@@ -167,7 +179,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             return Ok(Command::Schema);
         }
         "run" | "exact" | "validate" | "sweep" | "migrate" | "report" | "assert" | "compare"
-        | "solve" | "classify" => {}
+        | "solve" | "classify" | "pareto" => {}
         other => return Err(format!("unknown command {other}")),
     }
     let Some(path) = args.get(1) else {
@@ -285,6 +297,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut solve_target: Option<f64> = None;
     let mut solve_tolerance: Option<f64> = None;
     let mut solve_evals: Option<usize> = None;
+    let mut pareto_var1: Option<String> = None;
+    let mut pareto_var2: Option<String> = None;
+    let mut pareto_values1: Option<Vec<f64>> = None;
+    let mut pareto_values2: Option<Vec<f64>> = None;
+    let mut pareto_track1: Option<String> = None;
+    let mut pareto_track2: Option<String> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -338,7 +356,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                     || first == "report"
                     || first == "sweep"
                     || first == "assert"
-                    || first == "solve" =>
+                    || first == "solve"
+                    || first == "pareto" =>
             {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--out requires a value".to_string());
@@ -347,6 +366,53 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                     return Err("--out given twice".to_string());
                 }
                 out_file = Some(value.clone());
+                i += 2;
+            }
+            "--var1" | "--var2" | "--track1" | "--track2" if first == "pareto" => {
+                let flag = args[i].clone();
+                let Some(value) = args.get(i + 1) else {
+                    return Err(format!("{flag} requires a value"));
+                };
+                let slot = match flag.as_str() {
+                    "--var1" => &mut pareto_var1,
+                    "--var2" => &mut pareto_var2,
+                    "--track1" => &mut pareto_track1,
+                    _ => &mut pareto_track2,
+                };
+                if slot.is_some() {
+                    return Err(format!("{flag} given twice"));
+                }
+                *slot = Some(value.clone());
+                i += 2;
+            }
+            "--values1" | "--values2" if first == "pareto" => {
+                let flag = args[i].clone();
+                let Some(value) = args.get(i + 1) else {
+                    return Err(format!("{flag} requires a value"));
+                };
+                let mut parsed = Vec::new();
+                for part in value.split(',') {
+                    let number: f64 = part
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("invalid {flag} value {part}"))?;
+                    if !number.is_finite() {
+                        return Err(format!("invalid {flag} value {part}"));
+                    }
+                    parsed.push(number);
+                }
+                if parsed.is_empty() {
+                    return Err(format!("{flag} must list at least one value"));
+                }
+                let slot = if flag == "--values1" {
+                    &mut pareto_values1
+                } else {
+                    &mut pareto_values2
+                };
+                if slot.is_some() {
+                    return Err(format!("{flag} given twice"));
+                }
+                *slot = Some(parsed);
                 i += 2;
             }
             "--track" if first == "solve" => {
@@ -507,7 +573,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                     || first == "sweep"
                     || first == "report"
                     || first == "assert"
-                    || first == "solve" =>
+                    || first == "solve"
+                    || first == "pareto" =>
             {
                 let Some(value) = args.get(i + 1) else {
                     return Err("--seed requires a value".to_string());
@@ -549,6 +616,41 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             op,
             expected: assert_expected,
             tolerance: assert_tolerance.unwrap_or(0.0),
+            out: out_file,
+        });
+    }
+    if first == "pareto" {
+        let (
+            Some(variable1),
+            Some(values1),
+            Some(variable2),
+            Some(values2),
+            Some(track1),
+            Some(track2),
+        ) = (
+            pareto_var1,
+            pareto_values1,
+            pareto_var2,
+            pareto_values2,
+            pareto_track1,
+            pareto_track2,
+        )
+        else {
+            return Err(
+                "pareto requires --var1/--values1 and --var2/--values2 and --track1/--track2"
+                    .to_string(),
+            );
+        };
+        return Ok(Command::Pareto {
+            path: path.clone(),
+            scenario,
+            variable1,
+            values1,
+            variable2,
+            values2,
+            track1,
+            track2,
+            seed,
             out: out_file,
         });
     }
@@ -853,6 +955,28 @@ fn exact_command(
         "exact_success_probability": probability,
     })
     .to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pareto_command(
+    path: &str,
+    scenario_id: &Option<String>,
+    variable1: &str,
+    values1: &[f64],
+    variable2: &str,
+    values2: &[f64],
+    track1: &str,
+    track2: &str,
+    seed: u64,
+    out: &Option<String>,
+) -> Result<String, (u8, String)> {
+    let project = load_project(path)?;
+    let scenario = select_scenario(&project, scenario_id)?.clone();
+    let result = lootloop_api::pareto_frontier(
+        &project, &scenario, variable1, values1, variable2, values2, track1, track2, seed,
+    )
+    .map_err(map_core)?;
+    emit(out, result.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1309,6 +1433,20 @@ fn main() -> ExitCode {
             *tolerance,
             *evals,
             out,
+        ),
+        Command::Pareto {
+            path,
+            scenario,
+            variable1,
+            values1,
+            variable2,
+            values2,
+            track1,
+            track2,
+            seed,
+            out,
+        } => pareto_command(
+            path, scenario, variable1, values1, variable2, values2, track1, track2, *seed, out,
         ),
         Command::Schema => {
             println!("{SCHEMA_V2}");
