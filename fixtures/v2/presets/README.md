@@ -17,3 +17,22 @@ privileges. Each file parses with `lootloop-cli validate`, runs with
   independent-roll ambush loot, and a d20 headshot check with
   `keep: {mode, count}`. Try:
   `lootloop-cli exact fixtures/v2/presets/looter-shooter.v2.json --item rifle`
+
+Balance examples (converted from a generated three-scenario document;
+all numbers are formula-based, simplified where noted):
+
+- `ashfall.v2.json` — RPG levelling: `xp_to_next` and `gold_per_min`
+  as derived pow() formulas, `reset_when` level-fill, 5.41% drop roll
+  into the rarity weight table (70/22/6.5/1.3/0.2), sell values priced
+  in minutes of income. Try:
+  `lootloop-cli sweep fixtures/v2/presets/ashfall.v2.json --var level --values 1,10,30,49`
+- `tidewater.v2.json` — idle tycoon math: exponential upgrade costs
+  `30 * 1.15^(n-1)`, milestone-doubled output, and gacha pity
+  (0.8%, +5pts/pull from 61, 100% at pull 80). Try:
+  `lootloop-cli run fixtures/v2/presets/tidewater.v2.json --seed 42`
+- `emberdeep.v2.json` — roguelite attrition, *simplified to one act*:
+  threat/power damage formulas with a per-run variance factor rolled
+  on the first fight, camp heal, activity `steps` for the node
+  sequence. Approximate win rates at 200 runs (seed 5): novice/0
+  ~9%, average/0 ~15%, average/20 ~44%, expert/20 ~56%. Try:
+  `lootloop-cli run fixtures/v2/presets/emberdeep.v2.json --seed 5 --runs 200`

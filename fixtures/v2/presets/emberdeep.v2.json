@@ -1,0 +1,342 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-emberdeep",
+    "name": "Emberdeep (balance example, simplified)",
+    "items": [
+      {
+        "id": "win",
+        "name": "Win",
+        "properties": {}
+      }
+    ],
+    "categories": [],
+    "variables": [
+      {
+        "id": "meta_ranks",
+        "name": "Meta ranks owned",
+        "label": "Meta ranks owned",
+        "role": "input",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "skill_factor",
+        "name": "Skill factor",
+        "label": "Skill factor",
+        "role": "input",
+        "kind": "number",
+        "default": 1.0
+      },
+      {
+        "id": "edge_ranks",
+        "name": "Edge ranks",
+        "label": "Edge ranks",
+        "role": "derived",
+        "kind": "number",
+        "formula": "meta_ranks / 4"
+      },
+      {
+        "id": "vigor_ranks",
+        "name": "Vigor ranks",
+        "label": "Vigor ranks",
+        "role": "derived",
+        "kind": "number",
+        "formula": "meta_ranks / 4"
+      },
+      {
+        "id": "max_hp",
+        "name": "Max HP",
+        "label": "Max HP",
+        "role": "derived",
+        "kind": "number",
+        "formula": "300 * (1 + 0.07 * vigor_ranks)"
+      },
+      {
+        "id": "threat",
+        "name": "Threat",
+        "label": "Threat",
+        "role": "derived",
+        "kind": "number",
+        "formula": "1 + 0.09 * combats_fought"
+      },
+      {
+        "id": "power",
+        "name": "Power",
+        "label": "Power",
+        "role": "derived",
+        "kind": "number",
+        "formula": "(1 + 0.09 * edge_ranks) / skill_factor / run_factor"
+      },
+      {
+        "id": "hp",
+        "name": "HP",
+        "label": "HP",
+        "role": "state",
+        "kind": "number",
+        "default": 300
+      },
+      {
+        "id": "combats_fought",
+        "name": "Combats fought",
+        "label": "Combats fought",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "gold",
+        "name": "Gold",
+        "label": "Gold",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "wins",
+        "name": "Wins",
+        "label": "Wins",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "run_factor",
+        "name": "Run factor",
+        "label": "Run factor",
+        "role": "state",
+        "kind": "number",
+        "default": 1
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "fight",
+        "name": "Fight",
+        "kind": "dice",
+        "count": 1,
+        "sides": 20,
+        "modifier": 0,
+        "outcomes": [
+          {
+            "id": "set-run-factor",
+            "enabled": true,
+            "condition": "combats_fought = 0",
+            "effects": [
+              {
+                "type": "set",
+                "variable": "run_factor",
+                "value": "(0.45 + 0.055 * roll_value)"
+              }
+            ]
+          },
+          {
+            "id": "fight",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "hp",
+                "value": "11 * 7 * pow(threat / power, 1.5) * (0.6 + 0.02 * roll_value)"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": 20
+              },
+              {
+                "type": "add",
+                "variable": "combats_fought",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "elite",
+        "name": "Elite",
+        "kind": "dice",
+        "count": 1,
+        "sides": 20,
+        "modifier": 0,
+        "outcomes": [
+          {
+            "id": "fight",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "hp",
+                "value": "11 * 11 * pow(threat / power, 1.5) * (0.6 + 0.02 * roll_value)"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": 40
+              },
+              {
+                "type": "add",
+                "variable": "combats_fought",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "boss",
+        "name": "Boss",
+        "kind": "dice",
+        "count": 1,
+        "sides": 20,
+        "modifier": 0,
+        "outcomes": [
+          {
+            "id": "fight",
+            "enabled": true,
+            "effects": [
+              {
+                "type": "subtract",
+                "variable": "hp",
+                "value": "11 * 18 * pow(threat / power, 1.5) * (0.6 + 0.02 * roll_value)"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": 80
+              },
+              {
+                "type": "add",
+                "variable": "combats_fought",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "id": "slain",
+            "enabled": true,
+            "condition": "hp > 0",
+            "effects": [
+              {
+                "type": "add",
+                "variable": "wins",
+                "value": 1
+              },
+              {
+                "type": "grant_item",
+                "item": "win",
+                "quantity": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "camp",
+        "name": "Camp (heal 50%)",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "rest",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "add",
+                "variable": "hp",
+                "value": "0.5 * max_hp"
+              },
+              {
+                "type": "set",
+                "variable": "hp",
+                "value": "min(hp, max_hp)"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "novice-0",
+        "name": "Novice, 0 ranks",
+        "inputs": {
+          "meta_ranks": 0,
+          "skill_factor": 1.15
+        }
+      },
+      {
+        "id": "average-0",
+        "name": "Average, 0 ranks",
+        "inputs": {
+          "meta_ranks": 0,
+          "skill_factor": 1.0
+        }
+      },
+      {
+        "id": "average-20",
+        "name": "Average, 20 ranks",
+        "inputs": {
+          "meta_ranks": 20,
+          "skill_factor": 1.0
+        }
+      },
+      {
+        "id": "expert-20",
+        "name": "Expert, 20 ranks",
+        "inputs": {
+          "meta_ranks": 20,
+          "skill_factor": 0.87
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "one-act-run",
+        "name": "One act (simplified)",
+        "source_id": "fight",
+        "profile_id": "average-0",
+        "track_variable": "hp",
+        "steps": [
+          {
+            "source_id": "fight",
+            "attempts": 1
+          },
+          {
+            "source_id": "fight",
+            "attempts": 1
+          },
+          {
+            "source_id": "fight",
+            "attempts": 1
+          },
+          {
+            "source_id": "elite",
+            "attempts": 1
+          },
+          {
+            "source_id": "camp",
+            "attempts": 1
+          },
+          {
+            "source_id": "fight",
+            "attempts": 1
+          },
+          {
+            "source_id": "fight",
+            "attempts": 1
+          },
+          {
+            "source_id": "boss",
+            "attempts": 1
+          }
+        ],
+        "stop_conditions": []
+      }
+    ],
+    "assertions": []
+  }
+}

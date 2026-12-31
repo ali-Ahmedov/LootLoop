@@ -1,0 +1,168 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-tidewater",
+    "name": "Tidewater (balance example)",
+    "items": [
+      {
+        "id": "legendary-ship",
+        "name": "Legendary ship",
+        "properties": {}
+      }
+    ],
+    "categories": [],
+    "variables": [
+      {
+        "id": "dock_level",
+        "name": "Dock level",
+        "label": "Dock level",
+        "role": "input",
+        "kind": "number",
+        "default": 50
+      },
+      {
+        "id": "milestones",
+        "name": "Output milestones",
+        "label": "Output milestones",
+        "role": "derived",
+        "kind": "number",
+        "formula": "if(dock_level >= 50, 1, 0) + if(dock_level >= 100, 1, 0) + if(dock_level >= 150, 1, 0) + if(dock_level >= 200, 1, 0)"
+      },
+      {
+        "id": "dock_output",
+        "name": "Dock output/min",
+        "label": "Dock output/min",
+        "role": "derived",
+        "kind": "number",
+        "formula": "10 * dock_level * pow(2, milestones)"
+      },
+      {
+        "id": "upgrade_cost",
+        "name": "Next upgrade cost",
+        "label": "Next upgrade cost",
+        "role": "derived",
+        "kind": "number",
+        "formula": "30 * pow(1.15, dock_level - 1)"
+      },
+      {
+        "id": "pulls_since_legendary",
+        "name": "Pulls since legendary",
+        "label": "Pulls since legendary",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      },
+      {
+        "id": "total_pulls",
+        "name": "Total pulls",
+        "label": "Total pulls",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "updates": [
+          {
+            "on": "attempt",
+            "effect": {
+              "type": "add",
+              "variable": "total_pulls",
+              "value": 1
+            }
+          },
+          {
+            "on": "failure",
+            "effect": {
+              "type": "add",
+              "variable": "pulls_since_legendary",
+              "value": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "legendary_chance",
+        "name": "Legendary chance",
+        "label": "Legendary chance",
+        "role": "derived",
+        "kind": "number",
+        "formula": "if(pulls_since_legendary >= 79, 1, min(0.008 + if(pulls_since_legendary >= 60, 0.05 * (pulls_since_legendary - 59), 0), 1))"
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "pull",
+        "name": "Captain pull",
+        "kind": "chance",
+        "probability": "legendary_chance",
+        "outcomes": [
+          {
+            "id": "legendary",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "grant_item",
+                "item": "legendary-ship",
+                "quantity": 1
+              },
+              {
+                "type": "set",
+                "variable": "pulls_since_legendary",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "dock-1",
+        "name": "Dock level 1",
+        "inputs": {
+          "dock_level": 1
+        }
+      },
+      {
+        "id": "dock-50",
+        "name": "Dock level 50",
+        "inputs": {
+          "dock_level": 50
+        }
+      },
+      {
+        "id": "dock-100",
+        "name": "Dock level 100",
+        "inputs": {
+          "dock_level": 100
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "first-legendary",
+        "name": "First legendary",
+        "source_id": "pull",
+        "track_variable": "total_pulls",
+        "stop_conditions": [
+          {
+            "kind": "item_obtained",
+            "item": "legendary-ship",
+            "quantity": 1
+          }
+        ]
+      }
+    ],
+    "assertions": [
+      {
+        "id": "pity-bound-80",
+        "scenario_id": "first-legendary",
+        "variable": "total_pulls",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-most",
+        "expected": 80
+      }
+    ]
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "schema_version": 2,
+  "project": {
+    "id": "preset-ashfall",
+    "name": "Ashfall (balance example)",
+    "items": [
+      {
+        "id": "ash-common",
+        "name": "Common",
+        "properties": {
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 2)"
+          }
+        }
+      },
+      {
+        "id": "ash-uncommon",
+        "name": "Uncommon",
+        "properties": {
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 5)"
+          }
+        }
+      },
+      {
+        "id": "ash-rare",
+        "name": "Rare",
+        "properties": {
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 15)"
+          }
+        }
+      },
+      {
+        "id": "ash-epic",
+        "name": "Epic",
+        "properties": {
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 45)"
+          }
+        }
+      },
+      {
+        "id": "ash-legendary",
+        "name": "Legendary",
+        "properties": {
+          "sell_value": {
+            "formula": "round(0.08 * gold_per_min * 150)"
+          }
+        }
+      }
+    ],
+    "categories": [
+      {
+        "id": "loot",
+        "name": "Loot"
+      }
+    ],
+    "variables": [
+      {
+        "id": "level",
+        "name": "Level",
+        "label": "Level",
+        "role": "input",
+        "kind": "number",
+        "default": 10
+      },
+      {
+        "id": "xp_per_kill",
+        "name": "XP per kill",
+        "label": "XP per kill",
+        "role": "derived",
+        "kind": "number",
+        "formula": "10 + 4 * (level - 1)"
+      },
+      {
+        "id": "minutes_per_level",
+        "name": "Minutes per level",
+        "label": "Minutes per level",
+        "role": "derived",
+        "kind": "number",
+        "formula": "8 + 97.94 * pow((level - 1) / 48, 1.4)"
+      },
+      {
+        "id": "xp_to_next",
+        "name": "XP to next level",
+        "label": "XP to next level",
+        "role": "derived",
+        "kind": "number",
+        "formula": "minutes_per_level * 7.5 * xp_per_kill / 0.6"
+      },
+      {
+        "id": "gold_per_min",
+        "name": "Gold per minute",
+        "label": "Gold per minute",
+        "role": "derived",
+        "kind": "number",
+        "formula": "12 * pow(1.08, level - 1)"
+      },
+      {
+        "id": "gold_per_kill",
+        "name": "Gold per kill",
+        "label": "Gold per kill",
+        "role": "derived",
+        "kind": "number",
+        "formula": "gold_per_min / 7.5"
+      },
+      {
+        "id": "xp_progress",
+        "name": "XP progress",
+        "label": "XP progress",
+        "role": "state",
+        "kind": "number",
+        "default": 0,
+        "reset_when": "xp_progress >= xp_to_next"
+      },
+      {
+        "id": "gold",
+        "name": "Gold",
+        "label": "Gold",
+        "role": "state",
+        "kind": "number",
+        "default": 0
+      }
+    ],
+    "curves": [],
+    "sources": [
+      {
+        "id": "kill",
+        "name": "Kill",
+        "kind": "chance",
+        "probability": 1,
+        "outcomes": [
+          {
+            "id": "on-kill",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "add",
+                "variable": "xp_progress",
+                "value": "xp_per_kill"
+              },
+              {
+                "type": "add",
+                "variable": "gold",
+                "value": "gold_per_kill"
+              },
+              {
+                "type": "trigger_source",
+                "source": "drop-roll"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "drop-roll",
+        "name": "Drop roll",
+        "kind": "chance",
+        "probability": 0.0541,
+        "outcomes": [
+          {
+            "id": "dropped",
+            "enabled": true,
+            "condition": "success",
+            "effects": [
+              {
+                "type": "trigger_source",
+                "source": "rarity-table"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "rarity-table",
+        "name": "Rarity table",
+        "kind": "weighted_single",
+        "outcomes": [
+          {
+            "id": "drop-ash-common",
+            "enabled": true,
+            "item_id": "ash-common",
+            "weight": 70,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "drop-ash-uncommon",
+            "enabled": true,
+            "item_id": "ash-uncommon",
+            "weight": 22,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "drop-ash-rare",
+            "enabled": true,
+            "item_id": "ash-rare",
+            "weight": 6.5,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "drop-ash-epic",
+            "enabled": true,
+            "item_id": "ash-epic",
+            "weight": 1.3,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          },
+          {
+            "id": "drop-ash-legendary",
+            "enabled": true,
+            "item_id": "ash-legendary",
+            "weight": 0.2,
+            "quantity": {
+              "min": 1,
+              "max": 1
+            },
+            "effects": []
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "level-1",
+        "name": "Level 1",
+        "inputs": {
+          "level": 1
+        }
+      },
+      {
+        "id": "level-10",
+        "name": "Level 10",
+        "inputs": {
+          "level": 10
+        }
+      },
+      {
+        "id": "level-30",
+        "name": "Level 30",
+        "inputs": {
+          "level": 30
+        }
+      },
+      {
+        "id": "level-49",
+        "name": "Level 49",
+        "inputs": {
+          "level": 49
+        }
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "farm-hour",
+        "name": "Farm 1 hour (450 kills)",
+        "source_id": "kill",
+        "profile_id": "level-10",
+        "attempts": 450,
+        "track_variable": "gold",
+        "stop_conditions": []
+      }
+    ],
+    "assertions": [
+      {
+        "id": "farm-gold",
+        "scenario_id": "farm-hour",
+        "variable": "gold",
+        "stat": "percentile",
+        "percentile": 100,
+        "op": "at-least",
+        "expected": 1400
+      }
+    ]
+  }
+}
